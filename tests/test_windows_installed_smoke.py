@@ -33,6 +33,37 @@ class Evidence(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
+    def test_atomic_retries_transient_windows_reader_conflict(self):
+        target = self.root / 'status.json'
+        smoke.atomic(target, {'seq': 1})
+        replace = smoke.os.replace
+        conflict = PermissionError('reader holds file')
+        conflict.winerror = 5
+        with patch.object(smoke.os, 'replace', side_effect=[conflict, None]) as call:
+            # Keep the second call real, to prove the complete record replaces it.
+            call.side_effect = lambda src, dst: replace(src, dst) if call.call_count > 1 else (_ for _ in ()).throw(conflict)
+            smoke.atomic(target, {'seq': 2})
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(smoke.read(target), {'seq': 2})
+        self.assertEqual(list(self.root.glob('*.tmp')), [])
+
+    def test_atomic_persistent_windows_conflict_fails_and_preserves_previous(self):
+        target = self.root / 'status.json'
+        smoke.atomic(target, {'seq': 1})
+        conflict = PermissionError('reader holds file')
+        conflict.winerror = 32
+        with patch.object(smoke.os, 'replace', side_effect=conflict), patch.object(smoke.time, 'monotonic', side_effect=[0, 1]):
+            with self.assertRaises(PermissionError):
+                smoke.atomic(target, {'seq': 2})
+        self.assertEqual(smoke.read(target), {'seq': 1})
+        self.assertEqual(list(self.root.glob('*.tmp')), [])
+
+    def test_atomic_does_not_retry_unrecognized_permission_failure(self):
+        with patch.object(smoke.os, 'replace', side_effect=PermissionError('not a Windows sharing error')) as call:
+            with self.assertRaises(PermissionError):
+                smoke.atomic(self.root / 'status.json', {'seq': 1})
+        self.assertEqual(call.call_count, 1)
+
     def samples(self):
         return [{'marker': self.config['marker'], 'seq': index + 1, 'mono': index,
                  'epoch': 1000 + index, 'valid': True, 'identity_verified': True,

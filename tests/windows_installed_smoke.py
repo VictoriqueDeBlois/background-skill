@@ -46,7 +46,18 @@ def atomic(path, value):
             json.dump(value, stream, ensure_ascii=False, indent=2)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        # Windows readers can briefly deny replacement without FILE_SHARE_DELETE.
+        # Retry only sharing/access errors within the existing freshness budget;
+        # persistent errors still stop the acceptance rather than hiding gaps.
+        deadline = time.monotonic() + 0.5
+        while True:
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError as exc:
+                if getattr(exc, 'winerror', None) not in (5, 32, 33) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.025)
     finally:
         temporary.unlink(missing_ok=True)
 
