@@ -1,5 +1,7 @@
 # Windows App queue 验证范围
 
+本页记录 2.3.0 开发阶段及其历史基线。随后安装版本的真实运行验收单独维护于 [安装后验收](windows-installed-skill-acceptance.md)，不改写以下阶段性事实或旧报告。
+
 ## 已有运行观察
 
 2026-11-16，在 Windows Codex App **26.1111.2228.0**、同包 CLI **0.169.0-alpha.11.1** 上，官方 `codex queue --thread UUID --message TEXT` 曾在原聊天已加载、原 App/server 持续运行且用户手动关闭到托盘的条件下，自动启动并正常完成一个续接 turn。原 App/server 进程身份、模型、审批/reviewer、工作目录及完整 permission profile 保持。

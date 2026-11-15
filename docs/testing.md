@@ -18,6 +18,14 @@ Windows queue 组使用临时本地证据和模拟进程/queue 边界，检查�
 
 隔离测试不证明实际 App 后台调度、托盘 UI 或进程长期存活。历史隐藏窗口观察与严格失败报告的区别同样见该记录，不通过修改旧阈值或报告追认成功。
 
+## 已安装 Windows helper 的单次验收
+
+操作与证据入口见 [安装后验收](windows-installed-skill-acceptance.md)。`tests/windows_installed_smoke.py` 只负责 prepare、独立 OS 采样、无害单次计算与原聊天的只读观察，不发送 queue。正式派发必须由实际安装路径的 `bgjob.py launch --transport windows-app-queue` 完成一次。观察器核对 prepare 的配置基线、完整 180 秒隐藏采样、唯一精确 queue turn、turn 内回执及 ack，最终 completed 必须在该 turn 结束后独立观察。
+
+2026-11-16 安装准备阶段：完整 discovery 76 项，75 通过、1 个 Linux 模块跳过；新增仪器 24 项、摘要导出 5 项均通过。独立审查发现的通知取消、设置漂移和回执归属缺口已补齐，定向复核无阻断。这些是仪器回归结果，不是尚未执行的真实 queue 验收结果。
+
+真实 run 的唯一目录、marker、过期时间由新 prepare 创建；过去的运行命令不授权再次启动。实际窗口可能在准备期间改变，以启动后的独立采样为准。后台 finalizer 仅在本次忽略目录独占生成 `public-record.md`，不修改 Git 或项目文件。取消/失败会退休本 job 未发出的通知，已入队或结果未知的消息不能撤回。
+
 ## 真实服务器测试
 
 需要已登录的 Codex 和运行中的共享 app-server。下面的测试创建临时持久线程，运行无害任务，主动断开测试前端并卸载线程；核验续接后只删除该临时线程。输出目录必须尚不存在。

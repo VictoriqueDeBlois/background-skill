@@ -11,7 +11,7 @@ Linux 监控器与任务一起留在主机上，保持原 app-server 的线程�
 - 原生 Windows、Python 3.10+、支持官方 `queue` 的 Codex App，原 App/server 必须持续运行。
 - 在原 App 聊天内运行只读 `doctor`，核验精确聊天、工作目录、同用户原进程身份、模型、审批/reviewer 及完整 permission profile。使用显式 `--transport windows-app-queue`。
 - 当前只接受已知的 `managed` 权限配置及 `restricted` 文件系统结构；未知或不完整配置拒绝派发。
-- 已有版本的隐藏窗口实验观察到原 App 自动续接并完成，但新 helper 尚不具有完整真实端到端验收。未加载聊天、长期空闲、App/server 重启不作保证，Windows CLI 和 WSL 到原生 App 不支持。
+- 已有版本的隐藏窗口实验观察到原 App 自动续接并完成；新增 helper 的安装后实机状态见 [安装后验收](docs/windows-installed-skill-acceptance.md)。未加载聊天、长期空闲、App/server 重启不作保证，Windows CLI 和 WSL 到原生 App 不支持。
 
 命令、状态解释和恢复见 [Windows App 操作](background-job-continuation/references/windows-app-queue.md)，实验证据与严格验收限制见 [Windows 验证范围](docs/windows-app-validation.md)。入队成功或 CLI exit 0 都不代表 turn 已开始或完成。
 
