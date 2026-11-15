@@ -10,7 +10,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / 'background-job-continuation'
-FILES = ('SKILL.md', 'agents/openai.yaml', 'references/protocol.md', 'scripts/bgjob.py')
+FILES = ('SKILL.md', 'agents/openai.yaml', 'references/protocol.md',
+         'references/windows-app-queue.md', 'scripts/bgjob.py',
+         'scripts/windows_app_queue.py', 'scripts/windows_process.py')
 
 
 def version():

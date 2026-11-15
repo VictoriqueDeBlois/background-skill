@@ -1,4 +1,4 @@
 interface:
   display_name: "Background Job Continuation"
-  short_description: "Run tmux jobs and continue Codex while SSH is disconnected"
-  default_prompt: "Use $background-job-continuation to run this Linux job in tmux and automatically continue in the same Codex thread, including while my client is disconnected."
+  short_description: "Continue Codex after Linux or Windows App background jobs"
+  default_prompt: "Use $background-job-continuation to run this authorized background job and continue the exact current chat after saving its results. Choose the Linux tmux or Windows App queue route for the current environment, verify ownership first, and preserve model and permissions."

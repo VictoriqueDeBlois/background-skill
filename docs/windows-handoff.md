@@ -1,5 +1,7 @@
 # Windows 开发接手 prompt
 
+> 历史交接材料，描述开始适配时的旧版本和候选路线，不是当前操作指令。当前 Windows App 官方 queue 支持见 [操作说明](../background-job-continuation/references/windows-app-queue.md)，实际证据与限制见 [验证范围](windows-app-validation.md)。不要据下文恢复旧实验或独立 CLI 接管方案。
+
 在 Windows 上克隆 `publish` 分支、创建 `codex/windows-continuation` 开发分支后，可将下面的内容作为新 Codex 会话的开场提示词。
 
 ---

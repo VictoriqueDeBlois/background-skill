@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
-"""Linux tmux jobs with durable, owner-verified Codex continuation (stdlib only)."""
+"""Durable background jobs with owner-verified Linux or Windows App continuation."""
 import argparse
 import base64
 import contextlib
 import datetime as dt
-import fcntl
+import os
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 import hashlib
 import json
-import os
 from pathlib import Path
 import selectors
 import shlex
 import shutil
 import signal
 import socket
+import sqlite3
 import stat
 import struct
 import subprocess
@@ -21,7 +25,7 @@ import sys
 import time
 import uuid
 
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 FINAL = {"followup_completed", "followup_finished_with_error", "dispatch_failed", "configuration_mismatch", "owner_conflict"}
 
 
@@ -49,7 +53,7 @@ def now():
 
 def read_json(path, default=None):
     try:
-        return json.loads(Path(path).read_text())
+        return json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return default
 
@@ -65,11 +69,12 @@ def atomic(path, data):
             out.flush()
             os.fsync(out.fileno())
         os.replace(tmp, path)
-        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        if os.name != "nt":
+            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -78,7 +83,28 @@ def atomic(path, data):
 def lock(path, blocking=True):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as handle:
+    with path.open("a+b") as handle:
+        if os.name == "nt":
+            if path.stat().st_size == 0:
+                handle.write(b"\0")
+                handle.flush()
+            while True:
+                handle.seek(0)
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if exc.errno not in (13, 11, 36):
+                        raise
+                    if not blocking:
+                        raise Boundary(f"Already monitored: {path}") from exc
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            return
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
         except BlockingIOError as exc:
@@ -94,11 +120,19 @@ def home():
 
 
 def scope(codex_home):
+    if os.name == "nt":
+        return windows().host_scope(codex_home)
     try:
         host = Path("/etc/machine-id").read_text().strip()
     except OSError:
         host = socket.gethostname()
     return hashlib.sha256(f"{host}:{os.getuid()}:{codex_home}".encode()).hexdigest()
+
+
+def windows():
+    import windows_app_queue
+    windows_app_queue.bg = sys.modules[__name__]
+    return windows_app_queue
 
 
 class Rpc:
@@ -467,6 +501,14 @@ def retired(jobdir, job):
 
 
 def worker_running(jobdir):
+    if os.name == "nt":
+        if not (jobdir / "worker.lock").exists():
+            return False
+        try:
+            with lock(jobdir / "worker.lock", blocking=False):
+                return False
+        except Boundary:
+            return True
     try:
         with (jobdir / "worker.lock").open("r") as handle:
             try:
@@ -484,6 +526,8 @@ def delivery_state(record):
         return "already_dispatched"
     if record.get("state") == "dispatch_failed":
         return "rejected"
+    if record.get("queue_cli_exit_code") == 0:
+        return "queued_unverified"
     return "dispatch_outcome_unknown" if record.get("dispatch_id") else "not_attempted"
 
 
@@ -511,17 +555,21 @@ def control_notification(args):
 
 
 def prompt_for(job, jobdir, marker):
+    def command_line(args):
+        if job.get("transport") == "windows-app-queue":
+            return "& " + " ".join("'" + str(p).replace("'", "''") + "'" for p in args)
+        return shlex.join(args)
     return (f"{marker}\nThe authorized background job has finished.\n"
             f"Completion record: {jobdir / 'completion.json'}\n"
             f"stdout: {jobdir / 'job.stdout.log'}\nstderr: {jobdir / 'job.stderr.log'}\n"
             f"Artifacts: {json.dumps(job['artifacts'], ensure_ascii=False)}\n"
-            f"Check current notification/workflow state first: {shlex.join([sys.executable, str(Path(__file__).resolve()), 'status', '--job-dir', str(jobdir)])}\n"
+            f"Check current notification/workflow state first: {command_line([sys.executable, str(Path(__file__).resolve()), 'status', '--job-dir', str(jobdir)])}\n"
             "If acknowledged, cancelled or superseded, quietly finish without repeating old work or progress reports. "
             "Reload the current workflow checkpoint; the saved next task may be stale. "
             "Read the completion record and relevant results before deciding the next action. "
             "Check exit code and partial results. Do not rerun completed computation because "
             "continuation was delayed. After handling these results, acknowledge them with "
-            f"{shlex.join([sys.executable, str(Path(__file__).resolve()), 'ack', '--job-dir', str(jobdir), '--reason', 'Results handled in the owning chat'])}. "
+            f"{command_line([sys.executable, str(Path(__file__).resolve()), 'ack', '--job-dir', str(jobdir), '--reason', 'Results handled in the owning chat'])}. "
             "This stops notification monitoring, not this turn. Do not wait for your own turn to complete. "
             "Continue only with this authorized next task:\n" + job["next_task"])
 
@@ -708,6 +756,8 @@ def run_computation(jobdir, job, lease):
 def worker(args):
     jobdir = Path(args.job_dir).resolve()
     job = read_json(jobdir / "job.json")
+    if job.get("transport") == "windows-app-queue":
+        return windows().worker(args)
     if job["scope"] != scope(home()):
         raise Boundary("Execution host/user/Codex home differs from recorded job")
     gate, deadline = Path(args.gate), time.monotonic() + 30
@@ -737,6 +787,10 @@ def worker(args):
 
 
 def binding(args):
+    if args.transport == "windows-app-queue":
+        return windows().binding(args)
+    if os.name != "posix" or not sys.platform.startswith("linux"):
+        raise Boundary("Linux transport requires Linux; native Windows App requires --transport windows-app-queue")
     cwd = str(Path(args.cwd).resolve())
     if not Path(cwd).is_dir():
         raise Boundary("Workspace does not exist")
@@ -751,6 +805,8 @@ def binding(args):
 
 
 def launch(args):
+    if args.transport == "windows-app-queue":
+        return windows().launch(args)
     identity = binding(args)
     command = args.command[1:] if args.command and args.command[0] == "--" else args.command
     if not command:
@@ -803,6 +859,8 @@ def recover(args):
     job = read_json(jobdir / "job.json")
     if not job or job["scope"] != scope(home()):
         raise Boundary("Job missing or belongs to another host/user/Codex home")
+    if job.get("transport") == "windows-app-queue":
+        return windows().recover(args, jobdir, job)
     if retired(jobdir, job):
         return status(args)
     with lock(jobdir / "worker.lock", blocking=False):
@@ -831,6 +889,8 @@ def parser():
         cmd.add_argument("--thread")
         cmd.add_argument("--socket")
         cmd.add_argument("--codex", default="codex")
+        cmd.add_argument("--transport", choices=("linux", "windows-app-queue"), default="linux")
+        cmd.add_argument("--app-pid", type=int, help="Require this original Windows Codex App PID")
         if name == "launch":
             cmd.add_argument("--job-dir", required=True)
             cmd.add_argument("--next-file", required=True)
@@ -862,7 +922,7 @@ def main():
         result = {"version": VERSION, "codex_home": home(), **binding(args)} if args.action == "doctor" else {"launch": launch, "status": status, "recover": recover, "ack": control_notification, "cancel-notification": control_notification, "_worker": worker}[args.action](args)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
-    except (OSError, Boundary, ValueError, subprocess.CalledProcessError) as exc:
+    except (OSError, Boundary, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
 

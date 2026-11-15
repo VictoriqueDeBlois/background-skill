@@ -2,6 +2,8 @@
 
 ## 隔离测试
 
+Windows 使用原生 Python 运行相同的 discovery 命令。`test_bgjob.py` 的 Linux tmux/fake-RPC 集成组在 Windows 明确跳过；Windows queue 的隔离测试和独立导出包检查正常执行。GitHub Actions 在 Linux 和 Windows 各运行一遍；CI 不使用用户聊天或真实模型。新增 Windows 组不代替 Linux 回归，本机没有运行的 Linux 检查应如实报告。
+
 在 Linux 上安装 Python 3.10+ 和 tmux，然后从仓库根目录运行：
 
 ```bash
@@ -12,7 +14,9 @@ python3 -m unittest discover -s tests -v
 
 2.2.0 的新增场景包括结果已消费后不补发，计算中只取消通知，取消与发送并发，发送丢失回复，同一工作流多次替代及其发送竞态，独立业务通知，退休后 recover 不复活，失败结果消费，以及对旧运行中 worker 拒绝虚假的取消声明。测试以 fake RPC 请求数、marker/turn ID、实际子进程存活、结果/日志与 worker 锁状态验证行为，不向真实用户聊天注入旧消息。
 
-GitHub Actions 只运行这些隔离测试和打包，不执行真实模型测试。
+Windows queue 组使用临时本地证据和模拟进程/queue 边界，检查原身份与设置漂移、计算/派发单次约束、精确提示与 turn 完成关联、未知结果不重发、取消/消费和 workflow 替代、恢复不重算。导出包检查解压到独立临时目录再运行 helper，核对依赖完整和可复现哈希。具体通过数和本机只读检查见 [Windows 验证记录](windows-app-validation.md)。
+
+隔离测试不证明实际 App 后台调度、托盘 UI 或进程长期存活。历史隐藏窗口观察与严格失败报告的区别同样见该记录，不通过修改旧阈值或报告追认成功。
 
 ## 真实服务器测试
 

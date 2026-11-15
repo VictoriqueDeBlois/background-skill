@@ -1,9 +1,18 @@
 ---
 name: background-job-continuation
-description: Run Linux jobs in tmux and automatically continue their original Codex thread while a local or SSH client is disconnected, using a persistent subscription to the verified owning app-server. Use for explicit background wakeup or recovery requests; not ordinary background jobs or manual handoff notes.
+description: Run background jobs and continue their exact original Codex chat. Supports Linux tmux with an owning app-server subscription, and Windows Codex App with official queue while the original App/server stays running. Use for explicit background continuation or recovery requests, not ordinary background jobs or manual handoff notes.
 ---
 
-# Continue after a Linux background job
+# Continue after a background job
+
+Choose the execution environment before running the helper:
+
+- **Windows Codex App:** follow [Windows App queue](references/windows-app-queue.md). Select `--transport windows-app-queue` explicitly. This route uses a detached local worker and the original App package's official `codex queue`; it does not use the Linux RPC transport. Windows CLI, WSL chats, unloaded chats and App restart are outside its verified scope. Run its read-only `doctor` first and stop if ownership or full settings cannot be established.
+- **Linux:** use the workflow below. WSL supports Linux chats only; it is not a route to a native Windows App chat.
+
+Both routes preserve the original chat, workspace, model, permissions and authorized next task. Completion of computation, enqueue acceptance, turn initiation and turn completion are separate claims. Never wait for the continuing turn's own completion. Use one notification owner per workflow, and retire handled notifications with `ack` as described below.
+
+## Linux preparation
 
 Use the bundled Python 3 helper instead of writing an ad hoc hook. It requires Linux, tmux, and a Codex CLI with `app-server proxy`. Run on the **execution host**, as the original thread's user and Codex home. SSH presence is not thread ownership; local CLI and remote desktop clients can both use a shared app-server.
 

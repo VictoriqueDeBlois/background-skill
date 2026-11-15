@@ -1,6 +1,5 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import fcntl
 import importlib.util
 import json
 import os
@@ -14,6 +13,11 @@ import tempfile
 import time
 import unittest
 import uuid
+
+if sys.platform == 'win32':
+    raise unittest.SkipTest('Linux tmux/proxy integration tests require Linux')
+
+import fcntl
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'background-job-continuation/scripts/bgjob.py'
