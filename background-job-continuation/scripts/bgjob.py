@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Durable background jobs with owner-verified Linux or Windows App continuation."""
+"""Durable background jobs with owner-verified tmux or Windows App continuation."""
 import argparse
 import base64
 import contextlib
@@ -25,7 +25,7 @@ import sys
 import time
 import uuid
 
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 FINAL = {"followup_completed", "followup_finished_with_error", "dispatch_failed", "configuration_mismatch", "owner_conflict"}
 
 
@@ -789,8 +789,10 @@ def worker(args):
 def binding(args):
     if args.transport == "windows-app-queue":
         return windows().binding(args)
-    if os.name != "posix" or not sys.platform.startswith("linux"):
-        raise Boundary("Linux transport requires Linux; native Windows App requires --transport windows-app-queue")
+    if getattr(args, "fork_ticket", None) is not None:
+        raise Boundary("--fork-ticket requires --transport windows-app-queue")
+    if os.name != "posix" or not (sys.platform.startswith("linux") or sys.platform == "darwin"):
+        raise Boundary("tmux transport requires Linux or macOS; native Windows App requires --transport windows-app-queue")
     cwd = str(Path(args.cwd).resolve())
     if not Path(cwd).is_dir():
         raise Boundary("Workspace does not exist")
@@ -889,9 +891,10 @@ def parser():
         cmd.add_argument("--thread")
         cmd.add_argument("--socket")
         cmd.add_argument("--codex", default="codex")
-        cmd.add_argument("--transport", choices=("linux", "windows-app-queue"), default="linux")
+        cmd.add_argument("--transport", choices=("linux", "tmux", "windows-app-queue"), default="linux")
         cmd.add_argument("--app-pid", type=int, help="Require this original Windows Codex App PID")
         if name == "launch":
+            cmd.add_argument("--fork-ticket", help="One-use ticket from windows_fork.py, consumed in the bound fork")
             cmd.add_argument("--job-dir", required=True)
             cmd.add_argument("--next-file", required=True)
             cmd.add_argument("--artifact", action="append", default=[])

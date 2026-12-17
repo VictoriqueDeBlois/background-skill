@@ -1,4 +1,4 @@
 interface:
   display_name: "Background Job Continuation"
-  short_description: "Continue Codex after Linux or Windows App background jobs"
-  default_prompt: "Use $background-job-continuation to run this authorized background job and continue the exact current chat after saving its results. Choose the Linux tmux or Windows App queue route for the current environment, verify ownership first, and preserve model and permissions."
+  short_description: "Continue jobs in a Windows App fork or via tmux on Linux/macOS"
+  default_prompt: "Use $background-job-continuation for this job. On Windows temporarily extend the project unload delay, create a same-directory App fork and send it one launch message. Continue in that fork. On Linux or macOS use tmux in the original chat."

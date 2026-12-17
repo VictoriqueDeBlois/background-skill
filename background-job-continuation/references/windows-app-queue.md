@@ -1,12 +1,60 @@
-# Windows Codex App: official queue
+# Windows Codex App fork and official queue
 
-Use this route **only inside the original native Windows Codex App chat**. It uses the App package's official `codex queue --thread UUID --message TEXT` and a detached same-user Python worker. It does not use tmux, Linux sockets, private App IPC, `thread/resume` or a separate `exec resume` session.
+Use the native Windows App and its original running server. By default a new background job runs and continues in **one new same-directory App fork** with the source history. The original chat stays available. The two chats share files, so avoid competing edits. A detached same-user worker sends the result once with the App package's official queue. Never use private IPC, a second server, a deep link, or a separate `exec resume` session to take over a chat.
 
 The original App and its original server must stay running. Closing the main window to the tray can leave them running; quitting the App is different. Do not automatically close the user's window as part of normal use. Windows CLI chats and WSL-to-native-App continuation are unsupported. A queued prompt may remain pending if the frontend no longer schedules the chat; never promise it will wake an unloaded or long-idle chat.
 
-## Preflight and launch
+## Default for a new job
 
-Use Python 3.10+ and the absolute installed helper path. Take the exact current UUID from trusted context or `CODEX_THREAD_ID`; do not select a title, latest chat or history file. Run in the original chat's workspace and Codex home, as its Windows user.
+Run in the trusted project root with an absolute native Python 3.11+ executable, the same Codex home and the bundled scripts. Check that the user requested this fork workflow including one launch message to the fork. The App messaging tool requires explicit user authorization. If missing, resolve it before changing the project. A task arriving with a ticket is already inside this workflow. Continue at step 4. Never create a second fork for that job.
+
+1. Prepare the job command, new job directory, authorized next-task file and artifact paths first. Check the App offers `fork_thread` and `send_message_to_thread`. Pick an unload delay covering the estimated task duration plus margin. The default 14,400 seconds gives a 3.5 hour job half an hour of margin. Count from the last retaining subscription and idle transition, not from a presumed three-hour desktop threshold. Longer delays retain memory and MCP connections. In the parent run the following commands from the project root.
+
+```powershell
+$py = 'C:\absolute\python.exe'
+$helper = 'C:\absolute\background-job-continuation\scripts\bgjob.py'
+$fork = Join-Path (Split-Path -Parent $helper) 'windows_fork.py'
+$prep = & $py -B $fork prepare --delay-secs 14400 | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $prep.phase -ne 'prepared') { throw 'Preparation failed' }
+```
+
+2. `prepare` performs the same read-only owner preflight as `doctor`, checks explicit project trust, then temporarily sets only the top-level `thread_unload_delay_secs` in `.codex/config.toml`. The change can affect **other chats loaded during this short interval**. A larger existing project value is kept. Do not edit trust, global config, models or permissions to pass preflight. Use the App's official `fork_thread` with `environment.type = "same-directory"` from this parent. Verify its returned source, new target and folder. Bind only the exact target ID from that response. Never use a title or the most recent chat.
+
+```powershell
+& $py -B $fork bind --ticket $prep.ticket --fork-thread $targetId
+if ($LASTEXITCODE -ne 0) { throw 'Binding failed' }
+```
+
+3. Send the authorized launch request **once** to that target with `send_message_to_thread`. Set its four arguments as follows. The App's `fork_thread` only creates the fork. Model selection and reasoning effort belong on this first message.
+
+| Argument | Value |
+| --- | --- |
+| `threadId` | The exact target returned by the fork operation and bound above |
+| `model` | `$prep.launch.model`, copied verbatim from the parent's active turn |
+| `thinking` | `$prep.launch.thinking`, the parent's reasoning effort, including an explicit `none` |
+| `prompt` | Authorized task, actual ticket, absolute paths, command, expected artifacts and instructions to start at step 4 and end the launch turn when ready |
+
+If either setting is unavailable or unsupported, stop and restore the pending preparation. Never omit it, guess a default, change permissions, or send a second launch on an uncertain outcome. Do not run the job in the parent. Check the fork's response, ticket status and local job files. Require both `fork.model_and_effort_verified` and `worker_ready_verified` before reporting readiness. Report the fork and log locations.
+
+4. In the fork, run the exact authorized launch from the same directory with the same Python and helper. Pass literal values received in the launch request. Shell variables from the parent are not shared.
+
+```powershell
+& $py -B $helper launch --transport windows-app-queue --fork-ticket $ticket `
+  --cwd (Get-Location).Path --job-dir $newJobDir --next-file $nextTask `
+  --artifact $result -- $py $program
+```
+
+The fork verifies its active turn, direct parent, creation time, process identities, settings and queue. If the model or reasoning effort differs from the parent, it attempts to restore the original config and stops before starting the worker. When comparing permissions across the two chats, the helper accounts for duplicate rules and the new fork's own App visualizations output directory. After restoring the project file it preflights again, then starts the worker. Subsequent checks require the complete, unmodified fork settings and the restored project file. The unload delay is requested at load time. The helper cannot inspect the live timer or guarantee an unloaded chat will wake.
+
+### Setup failure, cancellation and expiry
+
+From the original parent and project, inspect `& $py -B $fork status`. If the current preparation succeeded but creation or launch fails or is cancelled before consumption, immediately run `& $py -B $fork restore --ticket $prep.ticket` and verify `original_config` in status. This invalidates the pending ticket. Never restore a different preparation. For an uncertain launch inspect the job too. Never retry a consumed ticket or dispatch. After worker launch use the normal job controls below. Workflow replacement is scoped to a single chat. For a replacement in a different fork retire the exact previous job first if authorized.
+
+Only one preparation per project and Codex home can be pending. The same-user cleanup process attempts rollback at ten minutes, then exits. It never launches jobs or sends messages. Check status after interruption or reboot. The journal in `CODEX_HOME/background-job-continuation/forks` stores fingerprints and a reversible numeric edit. Malformed or ambiguous TOML, links, conflicting edits, or a replaced file stop automatic mutation. Preserve outside edits and report any remaining temporary value. Avoid simultaneous edits during setup. No configuration or file lock can serialize arbitrary editors.
+
+## Direct queue in the original chat
+
+Use this route if the user explicitly wants to stay in the original chat. It needs native Python 3.10+ and has no extra retention. If a fork cannot be prepared, explain the limitation before changing routes. Take the exact current UUID from trusted context or `CODEX_THREAD_ID`. Run in the original chat's workspace and Codex home, as its Windows user.
 
 ```powershell
 $helper = 'C:\absolute\skills\background-job-continuation\scripts\bgjob.py'
@@ -44,7 +92,7 @@ Treat these as distinct facts:
 | --- | --- |
 | Computation exit code and durable completion | The background computation ended, with that result. |
 | Queue CLI exit 0 | Submission returned successfully; turn start/completion remain unverified. |
-| Exact full prompt belongs to one new turn in the original rollout | That continuation turn started. |
+| Exact full prompt belongs to one new queue-triggered turn in the launch chat's rollout and settings match | That continuation turn started. |
 | The same turn has a normal final completion record | That turn completed; inspect its business outcome separately. |
 | Timeout, lost reply or missing evidence | Outcome unknown or unverified; preserve the marker, never resend automatically. |
 
@@ -72,4 +120,4 @@ Failed detached setup persists `setup-cancelled.json` and a `setup_cancelled` st
 
 Windows writes same-directory temporary records, flushes files and atomically replaces them; unlike Linux it does not claim a directory-fsync guarantee. Loss of power or forced process termination can leave execution or dispatch unverified.
 
-Historical runtime observation used App 26.1111.2228.0 / CLI 0.169.0-alpha.11.1: one loaded chat started and completed through official queue while the original App remained hidden in the tray. The strict close→reopen acceptance report still failed due to observer errors and missing timely reopen evidence. This is a bounded candidate, not a guarantee for unloaded chats, long idle, different versions, App/server restart or reboot. See the repository's `docs/windows-app-validation.md` for the distinction between that observation and validation of this helper.
+On Windows App 26.1212.5555.0 with CLI 0.178.0-alpha.5, a same-directory fork loaded under a temporary 14,400-second project delay was idle and loaded after 3.5 hours. One ordinary queue submission started the verified continuation 9.672 seconds after dispatch intent. The same turn completed and acknowledged the result without a deep link. That experiment used a dedicated setup script and omitted explicit model and thinking arguments. The fork kept its settings through continuation but used lower effort than its parent. Version 2.4.0 rejects this mismatch in isolated tests. The explicit settings path, window focus, reboot and waking an unloaded chat still need live validation. See the repository's `docs/windows-app-validation.md`.

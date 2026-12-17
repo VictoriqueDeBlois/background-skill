@@ -15,7 +15,7 @@ import unittest
 import uuid
 
 if sys.platform == 'win32':
-    raise unittest.SkipTest('Linux tmux/proxy integration tests require Linux')
+    raise unittest.SkipTest('tmux/proxy integration tests require Linux or macOS')
 
 import fcntl
 
@@ -30,7 +30,8 @@ spec.loader.exec_module(bg)
 class Jobs(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='bgjob-test-')
-        self.root = Path(self.tmp.name)
+        # macOS commonly maps /tmp to /private/tmp. Match the helper's cwd.
+        self.root = Path(self.tmp.name).resolve()
         self.sock = self.root / 'owner.sock'
         self.config = Path(str(self.sock) + '.json')
         self.tmux = self.root / 'tmux.sock'

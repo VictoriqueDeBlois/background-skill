@@ -241,6 +241,9 @@ def validate(job):
     for key in ("saved", "context", "config_sha256"):
         if current[key] != expected[key]:
             raise bg.ConfigurationMismatch("Original persisted settings/config/full permission_profile changed: " + key)
+    if "fork" in job:
+        import windows_fork
+        windows_fork.check_restored(Path(job["cwd"]), job["fork"])
     size = expected["rollout_size"]
     if len(raw) < size or hashlib.sha256(raw[:size]).hexdigest() != expected["rollout_sha256"]:
         raise bg.ConfigurationMismatch("Original rollout prefix changed/truncated")
@@ -251,6 +254,18 @@ def validate(job):
 
 def launch(args):
     identity = binding(args)
+    fork = None
+    if getattr(args, "fork_ticket", None) is not None:
+        import windows_fork
+        fork = windows_fork.consume(args.fork_ticket, identity)
+        # Restore while the fork is loaded and check its effective settings again.
+        fresh = binding(args)
+        if (fresh["owner"] != identity["owner"] or fresh["thread_id"] != identity["thread_id"]
+                or fresh["queue_pending"] or any(fresh["settings"][k] != identity["settings"][k]
+                    for k in ("saved", "context", "context_turn_id", "config_sha256"))):
+            raise bg.ConfigurationMismatch("Bound fork changed during project configuration restoration")
+        windows_fork.check_restored(Path(fresh["cwd"]), fork)
+        identity = fresh
     command = args.command[1:] if args.command and args.command[0] == "--" else args.command
     next_task = Path(args.next_file).read_text(encoding="utf-8").strip()
     if not command or not next_task:
@@ -266,6 +281,8 @@ def launch(args):
            "lock_root": str(Path(args.lock_root or Path(bg.home()) / "background-job-continuation/locks").resolve()),
            "poll_interval": args.poll_interval, "wait_timeout": args.wait_timeout,
            "observe_timeout": args.observe_timeout, "rpc_timeout": args.rpc_timeout}
+    if fork is not None:
+        job["fork"] = fork
     if args.workflow:
         job["workflow"] = {"id": args.workflow}
         with bg.workflow_guard(job):
@@ -277,7 +294,10 @@ def launch(args):
     else:
         bg.atomic(jobdir / "job.json", job)
     bg.put_state(jobdir, "pending")
-    return start_worker(jobdir, job)
+    result = start_worker(jobdir, job)
+    if fork is not None:
+        result["fork"] = fork
+    return result
 
 
 def start_worker(jobdir, job, recovery=False):

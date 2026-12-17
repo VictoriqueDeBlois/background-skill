@@ -135,6 +135,15 @@ class QueuePolicy(unittest.TestCase):
         with self.assertRaises(bg.ConfigurationMismatch):
             win.validate(self.job)
 
+    def test_fork_restored_project_must_still_match_before_queue(self):
+        self.job["fork"] = {"project_sha256": None}
+        (self.root / ".codex").mkdir()
+        (self.root / ".codex/config.toml").write_bytes(b"# external edit")
+        with patch.object(win.subprocess, "run") as send:
+            with self.assertRaisesRegex(bg.ConfigurationMismatch, "restored baseline"):
+                win.validate(self.job)
+            send.assert_not_called()
+
     def test_config_drift_rejected(self):
         (self.home / "config.toml").write_text("model='changed'", encoding="utf-8")
         with self.assertRaises(bg.ConfigurationMismatch):
@@ -457,6 +466,24 @@ class QueuePolicy(unittest.TestCase):
 
 
 class ProcessOwnership(unittest.TestCase):
+    def test_repeated_app_mcp_launch_overrides_preserve_transport(self):
+        argv = ["codex.exe", "-c", "a=1", "app-server", "--analytics-default-enabled", "-c", "b=2",
+                "--plugin-mcp-launch-cwd", "plugin", "server", "C:/a b",
+                "--mcp-launch-cwd", "one", "C:/app/one.exe", "C:/app",
+                "--mcp-launch-cwd", "two", "C:/app/two.exe", "C:/app"]
+        self.assertEqual(processes.server_transport(argv), "stdio://")
+        self.assertEqual(processes.server_transport(argv + ["--listen", "off"]), "off")
+        self.assertIsNone(processes.server_transport(argv + ["proxy"]))
+        with self.assertRaises(processes.ProcessBoundary):
+            processes.server_transport(argv + ["--stdio", "--listen=stdio://"])
+
+    def test_mcp_overrides_do_not_hide_unknown_options_or_missing_values(self):
+        for flag in ("--plugin-mcp-launch-cwd", "--mcp-launch-cwd"):
+            for values in ([], ["a"], ["a", "b"], ["a", "b", ""], ["a", "--listen", "off"],
+                           ["a", "b", "--stdio"], ["a", "b", "C:/app", "--unknown"]):
+                with self.subTest(flag=flag, values=values), self.assertRaises(processes.ProcessBoundary):
+                    processes.server_transport(["codex.exe", "app-server", flag, *values])
+
     def fixture(self, nested=False):
         app = {"pid": 10, "created_ticks": 100, "executable": str(Path("OpenAI.Codex_fixture/app/ChatGPT.exe").resolve()), "user_sid_digest": "same"}
         server = {"pid": 20, "parent_pid": 10, "created_ticks": 200,
@@ -540,7 +567,16 @@ class NativeWindows(unittest.TestCase):
             code = "import sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); import bgjob; w=bgjob.windows(); j=Path(sys.argv[2]); w.start_worker(j,bgjob.read_json(j/'job.json'))"
             launcher = subprocess.run([sys.executable, "-c", code, str(SCRIPTS), str(jobdir)], capture_output=True)
             self.assertEqual(launcher.returncode, 0, launcher.stderr.decode("utf-8", "replace"))
-            launcher_exited.write_text("launcher has exited")
+            # The worker releases its lock before Python flushes stdout and closes
+            # the redirected logs. Wait for the exact process before temp cleanup.
+            import _winapi
+            pid = bg.read_json(jobdir / "detached.json")["pid"]
+            handle = _winapi.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+            try:
+                launcher_exited.write_text("launcher has exited")
+                self.assertEqual(_winapi.WaitForSingleObject(handle, 15000), _winapi.WAIT_OBJECT_0)
+            finally:
+                _winapi.CloseHandle(handle)
             deadline = time.monotonic() + 15
             while time.monotonic() < deadline and not (jobdir / "completion.json").exists():
                 time.sleep(0.05)
@@ -548,9 +584,6 @@ class NativeWindows(unittest.TestCase):
             self.assertEqual(bg.read_json(jobdir / "completion.json")["exit_code"], 0)
             self.assertEqual(result.read_text(), "finished-after-launcher")
             self.assertFalse((jobdir / "queue-claim.json").exists())
-            # Wait only for the local fixture worker's exit to permit temp cleanup.
-            while time.monotonic() < deadline and bg.worker_running(jobdir):
-                time.sleep(0.05)
             self.assertFalse(bg.worker_running(jobdir))
             self.assertEqual((jobdir / "worker.stderr.log").read_text(encoding="utf-8"), "")
             self.assertIn('"state": "cancelled"', (jobdir / "worker.stdout.log").read_text(encoding="utf-8"))

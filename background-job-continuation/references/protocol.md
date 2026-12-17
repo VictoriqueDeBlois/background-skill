@@ -2,9 +2,9 @@
 
 ## Baseline and transport
 
-Helper version: 2.3.0 (unreleased, based on 2.2.0). This page describes the **Linux transport** and its shared notification lifecycle. Windows Codex App uses a separate explicit route: see [Windows App queue](windows-app-queue.md). It does not use this page's RPC subscription, thread reload or tmux behavior.
+Helper version 2.4.0. This page describes the **Linux and macOS tmux transport** and its shared notification lifecycle. For Windows Codex App see [Windows fork and queue](windows-app-queue.md).
 
-Linux dependencies: Python 3 standard library, tmux, and `codex app-server proxy`. Original live validation baseline: CLI 0.159.3 / tmux 3.4. Notification retirement is covered by isolated fake-RPC integration tests, not a new live-server acceptance run. Discover capabilities rather than assuming all newer versions work; daemon and CLI versions may differ.
+Linux and macOS require Python 3.10+, tmux, and `codex app-server proxy` connected to the original shared server. The Linux live baseline used CLI 0.159.3 and tmux 3.4. Native macOS still needs live validation. Check actual capabilities with `doctor` before launch.
 
 ```bash
 codex app-server proxy --help

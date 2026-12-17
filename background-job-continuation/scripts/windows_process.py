@@ -70,7 +70,14 @@ def server_transport(argv):
     index = 0
     while index < len(args):
         arg = args[index]
-        if arg in valued:
+        if arg in {'--plugin-mcp-launch-cwd', '--mcp-launch-cwd'}:
+            # App 26.1212 may repeat these three-value MCP launch overrides.
+            # Never consume a transport flag as a missing override value.
+            values = args[index + 1:index + 4]
+            if len(values) != 3 or any(not v.strip() or v.startswith('-') for v in values):
+                raise ProcessBoundary('Invalid app-server MCP launch override')
+            index += 4
+        elif arg in valued:
             if index + 1 >= len(args):
                 raise ProcessBoundary('Truncated app-server command line')
             if arg == '--listen':

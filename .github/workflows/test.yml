@@ -22,6 +22,19 @@ jobs:
         run: python3 -m unittest discover -s tests -v
       - name: Build skill package
         run: python3 scripts/package_skill.py
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install tmux
+        run: command -v tmux || brew install tmux
+      - name: Run isolated tmux and package tests
+        env:
+          TMPDIR: /tmp
+        run: python3 -m unittest discover -s tests -v
   windows:
     runs-on: windows-latest
     timeout-minutes: 10

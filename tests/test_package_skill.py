@@ -27,7 +27,7 @@ class PackagedSkill(unittest.TestCase):
                     'SKILL.md', 'agents/openai.yaml', 'LICENSE',
                     'references/protocol.md', 'references/windows-app-queue.md',
                     'scripts/bgjob.py', 'scripts/windows_app_queue.py',
-                    'scripts/windows_process.py',
+                    'scripts/windows_process.py', 'scripts/windows_fork.py',
                 }
                 self.assertEqual(set(archive.namelist()),
                                  {'background-job-continuation/' + name for name in expected})
@@ -39,6 +39,8 @@ class PackagedSkill(unittest.TestCase):
             process = subprocess.run([sys.executable, str(helper), 'doctor', '--help'],
                                      cwd=directory, capture_output=True, text=True, check=True)
             self.assertIn('windows-app-queue', process.stdout)
+            subprocess.run([sys.executable, str(helper.with_name('windows_fork.py')), 'prepare', '--help'],
+                           cwd=directory, capture_output=True, text=True, check=True)
             subprocess.run(
                 [sys.executable, '-c',
                  'import sys; sys.path.insert(0, sys.argv[1]); '
