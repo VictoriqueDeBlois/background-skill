@@ -11,7 +11,11 @@
 - 隔离测试覆盖关键失败路径；本机只读 doctor 验证实际入口。不重跑旧托盘实验，也不在本轮注入真实续接消息。
 - 更新 skill、打包清单、CI 和范围文档，独立审查，整理本地提交；不 push、不发布。
 
-## 状态
+## 2026-12-17 更新
+
+[真实 Windows App 3.5 小时分支流程](../windows-idle-continuation.md#同目录分支三个半小时验收)已通过。2.4.0 的默认入口见 [分支与 queue](../../background-job-continuation/references/windows-app-queue.md)。下文保留首次引入直接 queue 时的验收范围。
+
+## 初版状态
 
 实现与本轮验证完成：Windows queue 模块、公共平台原语、技能入口、打包、Windows CI 及文档已接入；45 项 Windows 隔离测试和 1 项独立导出包测试通过，Linux 模块在本机跳过。普通同用户只读 doctor 通过；独立审查的启动握手、setup 取消和配置门槛问题已修复，最终定向复核无阻断。代码与文档整理为本地提交，不 push、不发布、不覆盖已安装 skill。
 

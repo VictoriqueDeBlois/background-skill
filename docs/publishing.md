@@ -4,17 +4,17 @@
 
 本项目已发布的仓库是 [VictoriqueDeBlois/background-skill](https://github.com/VictoriqueDeBlois/background-skill)，公开代码位于 `publish` 分支。当前 Linux 工作区的本地 `main` 保留早期开发和原始测试历史，不作为公开代码的开发起点，也不要合并到 `publish` 或推送到公开仓库。
 
-Windows 适配建议从最新的 `origin/publish` 创建独立分支，例如 `codex/windows-continuation`：
+开发时从最新的 `origin/publish` 创建独立分支，使用未占用的分支名。例如：
 
 ```bash
 git clone --branch publish https://github.com/VictoriqueDeBlois/background-skill.git
 cd background-skill
-git switch -c codex/windows-continuation origin/publish
+git switch -c codex/next-update origin/publish
 ```
 
-在该分支开发、测试并推送后，通过目标为 `publish` 的 Pull Request 合并。`publish` 是当前主线的名称，不影响正常开发，无需为了 Windows 适配切换或重命名为 `main`。克隆前先提交并推送需要迁移的本地文档修改。
+在该分支开发、测试并推送后，通过目标为 `publish` 的 Pull Request 合并。确认 Linux、macOS 和 Windows 的 Test workflow 通过后，再从远端核对发布提交。只推送本次需要的分支与标签。
 
-新会话可使用 [Windows 开发接手 prompt](windows-handoff.md)。
+Windows 当前操作见 [分支与队列说明](../background-job-continuation/references/windows-app-queue.md)，早期 [Windows 开发接手 prompt](windows-handoff.md) 仅供历史参考。
 
 ## 首次发布到其他仓库
 
@@ -41,11 +41,12 @@ python3 scripts/package_skill.py
 仓库的 Release workflow 会在推送 `v*` 标签时核验标签与 helper 版本一致，运行隔离测试，打包并发布带 ZIP 和 `SHA256SUMS` 的 Release。发布前在 `docs/releases/v<版本>.md` 准备版本说明，例如：
 
 ```bash
-git tag -a v2.1.0 -m "background-job-continuation v2.1.0"
-git push origin refs/tags/v2.1.0
+git fetch origin publish
+git tag -a v2.4.0 origin/publish -m "background-job-continuation v2.4.0"
+git push origin refs/tags/v2.4.0
 ```
 
-版本标签应指向已发布的源码提交。现有版本的标签和附件保持不变，更新时使用新版本号。
+示例中的版本号须换成待发布版本。标签应指向已核对的源码提交。现有版本的标签和附件保持不变，更新时使用新版本号。发布后复核标签指向、Release 状态、ZIP 内容和 `SHA256SUMS`。
 
 需要带测试和文档的源码 ZIP 时，可以从当前公开分支生成：
 

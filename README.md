@@ -1,31 +1,33 @@
 # background-job-continuation
 
-保存后台任务结果后，自动续接原来的 Codex 聊天。支持 Linux tmux，以及 **Windows Codex App 的官方 queue 路线**。当前源码版本：**2.3.0（未发布）**，基于 GitHub v2.2.0；许可证：[MIT](LICENSE)。
+保存后台任务结果后，自动调用模型处理结果并继续工作。**Windows Codex App 默认在同目录分支中续接，Linux 和 macOS 通过 tmux 续接原聊天。** [下载 v2.4.0](https://github.com/VictoriqueDeBlois/background-skill/releases/tag/v2.4.0) · [版本说明](docs/releases/v2.4.0.md) · [MIT 许可证](LICENSE)
 
-Linux 监控器与任务一起留在主机上，保持原 app-server 的线程订阅。Windows 使用同用户后台进程和原 App 包内的 `codex queue`，不另起 server 或接管聊天。两条路线都先保存退出码和日志，再向精确的原聊天发送已授权的后续任务。
+Windows 分支继承原聊天的历史，与原聊天共用文件。可继续使用原聊天，请避免两边同时改同一文件。Linux 和 macOS 的监控器与任务一起留在主机上，保持原 app-server 的订阅。两条路线都先保存退出码和日志，再向启动作业的聊天发送已授权的后续任务。
 
 ## 环境要求
 
 ### Windows Codex App
 
-- 原生 Windows、Python 3.10+、支持官方 `queue` 的 Codex App，原 App/server 必须持续运行。
-- 在原 App 聊天内运行只读 `doctor`，核验精确聊天、工作目录、同用户原进程身份、模型、审批/reviewer 及完整 permission profile。使用显式 `--transport windows-app-queue`。
+- 原生 Windows、Python 3.11+、已受信任的项目根目录、提供分支与发送消息工具且支持官方 `queue` 的 Codex App。保持电脑清醒、原 App 和原 server 运行。
+- 获授权后，技能在父聊天临时设置项目的 `thread_unload_delay_secs`，通过 App 创建同目录分支。第一条启动消息显式指定父聊天的模型和推理档位。分支核对两项设置、归属、权限和一次性凭据，恢复项目原配置后才启动后台任务。计算结束时通过普通 `queue` 在分支内续接，无需深链接或定时调用模型。
+- 默认 14,400 秒适合约 3.5 小时的任务。按预计时长加余量调整。计时取决于服务端空闲和订阅状态，延长驻留会占用内存和 MCP 连接。临时设置也可能影响准备期间新加载的其他聊天。启动失败时检查恢复状态，超时清理进程会在十分钟后尝试恢复。
 - 当前只接受已知的 `managed` 权限配置及 `restricted` 文件系统结构；未知或不完整配置拒绝派发。
-- 已有版本的隐藏窗口实验观察到原 App 自动续接并完成；新增 helper 的安装后实机状态见 [安装后验收](docs/windows-installed-skill-acceptance.md)。未加载聊天、长期空闲、App/server 重启不作保证，Windows CLI 和 WSL 到原生 App 不支持。
+- 明确要求留在原聊天时可用直接 queue（Python 3.10+），不延长驻留。已卸载的聊天可能一直排队。两种方式均不保证重启后恢复，不支持 Windows CLI 或 WSL 到原生 App。
+- 真实 App [三个半小时分支实验](docs/windows-idle-continuation.md#同目录分支三个半小时验收)通过，派发意图到模型启动 9.672 秒。实验采用仓库 worker 和专用编排脚本。2.4.0 将这套流程封装进技能，封装另做隔离验证。[旧安装验收](docs/windows-installed-skill-acceptance.md)另列。
 
 命令、状态解释和恢复见 [Windows App 操作](background-job-continuation/references/windows-app-queue.md)，实验证据与严格验收限制见 [Windows 验证范围](docs/windows-app-validation.md)。入队成功或 CLI exit 0 都不代表 turn 已开始或完成。
 
-### Linux
+### Linux 和 macOS
 
-- Linux、Python 3.10+、tmux。
+- Python 3.10+、tmux。可显式使用 `--transport tmux`，原默认参数 `linux` 继续兼容。
 - Codex CLI 支持 `app-server proxy`，原聊天运行在可访问的共享 app-server 上。
 - 使用执行主机上的同一用户、Codex home 和工作目录。
 
-已验证环境：Codex CLI / app-server 0.159.3、tmux 3.4、Python 3.12.3。其他版本需先运行 `doctor` 核验接口和归属。
+Linux 历史实测环境为 Codex CLI / app-server 0.159.3、tmux 3.4、Python 3.12.3。macOS 复用同一实现，尚未实机验收。先用 `doctor` 核实共享控制 socket 和会话归属。只有私有 stdio 的桌面会话不适用。
 
 ## 安装 skill
 
-将仓库克隆到本地，在仓库根目录执行：
+下载 Release 中的 `background-job-continuation-2.4.0.zip`，对照 `SHA256SUMS` 核验后，将解压出的 `background-job-continuation` 目录放到 `$CODEX_HOME/skills`（默认 `~/.codex/skills`）。升级前备份已有同名目录。也可从源码安装，在仓库根目录执行以下命令。
 
 ```bash
 skill_root="${CODEX_HOME:-$HOME/.codex}/skills"
@@ -52,9 +54,13 @@ Copy-Item -LiteralPath .\background-job-continuation -Destination $skillTarget -
 Copy-Item -LiteralPath .\LICENSE -Destination (Join-Path $skillTarget 'LICENSE')
 ```
 
-Windows 的使用示例：“用 background-job-continuation 的 Windows App queue 路线后台运行这个任务，保存结果后继续当前聊天，保持原模型和权限。”本次只更新仓库与本地导出包，不自动覆盖已安装的 skill。
+Windows 可这样提出请求：
 
-## Linux 直接使用 helper
+> 用 $background-job-continuation 在后台运行这个任务，预计 3.5 小时。允许临时调整项目驻留时间、创建同目录聊天分支并给它发一次启动消息。完成后在分支里检查结果并继续。
+
+若父聊天的模型或推理档位无法确定、App 无法传递参数，或分支实际设置不同，技能会停止启动。准备后遇到异常，请按 [恢复说明](background-job-continuation/references/windows-app-queue.md#setup-failure-cancellation-and-expiry) 核对项目配置。安装后可用 Python 运行 `scripts/bgjob.py --version` 核对版本。
+
+## Linux 和 macOS 直接使用 helper
 
 下面的路径需替换为自己的工作目录、后续任务文件和待运行脚本：
 
@@ -101,7 +107,7 @@ python3 "$helper" cancel-notification --job-dir /absolute/job-directory --reason
 
 `recover` 只恢复监控；不会重跑计算、盲目重发结果未知的续接请求，也不会复活已消费、已取消或被替代的通知。升级文件不会改变正在运行的 2.1.x worker；新 CLI 会拒绝声称取消此类旧进程。迁移方法见 [协议说明](background-job-continuation/references/protocol.md#legacy-workers)。
 
-## Linux 工作机制与共同边界
+## tmux 工作机制与共同边界
 
 1. 核验当前线程、工作目录和原服务器，保存有效模型、审批和权限配置。
 2. tmux worker 在任务开始前建立持久订阅，运行期间保持连接。
@@ -130,7 +136,7 @@ python3 -m unittest discover -s tests -v
 python3 scripts/package_skill.py
 ```
 
-打包输出为 `dist/background-job-continuation-2.3.0.zip`，同时包含两平台 helper、操作文档和 MIT 许可证。ZIP 不提交到源码仓库；本次不推送或发布 Release。
+打包输出为 `dist/background-job-continuation-2.4.0.zip`，包含三平台所需的脚本、操作文档和 MIT 许可证。ZIP 不提交到源码仓库。
 
 2.1.0 的 19 项隔离测试、真实服务器的断开与卸载测试、物理 SSH 断线测试均已通过。物理测试中，任务和续接均在用户报告的断线区间内完成。2.1.1 的 22 项隔离测试通过；已安装 helper 的真实前端断开与线程卸载测试也确认续接完成后 tmux 会话自行退出。测试覆盖默认关闭 tmux、调试保留窗口、续接与审批期间保持监控、超时后的恢复，以及不影响其他会话。公开摘要见 [test-report.json](test-report.json)，其中 `tmux_cleanup_validation` 记录本次修复的验证；原始日志、会话标识和本机安装记录仅保留在本地。
 

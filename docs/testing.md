@@ -2,23 +2,25 @@
 
 ## 隔离测试
 
-Windows 使用原生 Python 运行相同的 discovery 命令。`test_bgjob.py` 的 Linux tmux/fake-RPC 集成组在 Windows 明确跳过；Windows queue 的隔离测试和独立导出包检查正常执行。GitHub Actions 在 Linux 和 Windows 各运行一遍；CI 不使用用户聊天或真实模型。新增 Windows 组不代替 Linux 回归，本机没有运行的 Linux 检查应如实报告。
+Windows 使用原生 Python 3.11+ 运行相同的 discovery 命令。使用普通同用户权限，受限沙箱可能不允许创建硬链接或脱离进程。`test_bgjob.py` 的 tmux/fake-RPC 集成组在 Windows 跳过。GitHub Actions 配置了 Linux、macOS 和 Windows 作业，均不调用真实模型。配置了 CI 不代表已在目标平台运行通过。
 
-在 Linux 上安装 Python 3.10+ 和 tmux，然后从仓库根目录运行：
+Linux 和 macOS 上安装 Python 3.10+ 和 tmux。完整的分支配置解析测试需要 Python 3.11+。从仓库根目录运行：
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-36 项测试使用临时目录、专用 tmux socket 和 fake app-server proxy，不访问真实模型或用户聊天。覆盖失败计算、部分结果、审批等待、线程卸载重载、配置变化、writer 冲突、丢失回复、精确 turn 匹配、并发恢复和不重复运行，以及完成后默认关闭 tmux、`--keep-tmux` 调试保留、全局 tmux 配置隔离和超时后的旧任务恢复。审批和续接仍在等待且通知未退休时，worker 窗口必须保持运行。
+tmux 组使用临时目录、专用 tmux socket 和 fake app-server proxy，不访问真实模型或用户聊天。覆盖失败计算、部分结果、审批等待、线程卸载重载、配置变化、writer 冲突、丢失回复、精确 turn 匹配、并发恢复和不重复运行，以及完成后默认关闭 tmux、`--keep-tmux` 调试保留、全局 tmux 配置隔离和超时后的旧任务恢复。审批和续接仍在等待且通知未退休时，worker 窗口必须保持运行。
 
 2.2.0 的新增场景包括结果已消费后不补发，计算中只取消通知，取消与发送并发，发送丢失回复，同一工作流多次替代及其发送竞态，独立业务通知，退休后 recover 不复活，失败结果消费，以及对旧运行中 worker 拒绝虚假的取消声明。测试以 fake RPC 请求数、marker/turn ID、实际子进程存活、结果/日志与 worker 锁状态验证行为，不向真实用户聊天注入旧消息。
 
 Windows queue 组使用临时本地证据和模拟进程/queue 边界，检查原身份与设置漂移、计算/派发单次约束、精确提示与 turn 完成关联、未知结果不重发、取消/消费和 workflow 替代、恢复不重算。导出包检查解压到独立临时目录再运行 helper，核对依赖完整和可复现哈希。具体通过数和本机只读检查见 [Windows 验证记录](windows-app-validation.md)。
 
-隔离测试不证明实际 App 后台调度、托盘 UI 或进程长期存活。历史隐藏窗口观察与严格失败报告的区别同样见该记录，不通过修改旧阈值或报告追认成功。
+`test_windows_fork.py` 在临时项目和临时 Codex home 中验证配置原字节恢复、原文件不存在、并发写入保护、非信任项目和链接拒绝、分支来源和创建时间、一次性票据、恢复后二次核验、原聊天直发入口及平台分派。测试还核对首条消息的 `model` 和 `thinking` 参数。父聊天档位未知时不改项目，分支从 `xhigh` 降为 `low` 时恢复配置并阻止启动。Windows 上另启动真实的独立清理进程，在缩短的测试期限后确认原配置恢复。没有创建真实聊天或发送消息。
 
-## 已安装 Windows helper 的单次验收
+隔离测试不证明实际 App 后台调度、托盘 UI 或进程长期存活。另行授权的 [3.5 小时分支实验](windows-idle-continuation.md#同目录分支三个半小时验收)覆盖原 App 和仓库 worker。历史隐藏窗口观察与严格失败报告分开记录，不修改旧阈值或报告。
+
+## 已安装 Windows 2.3.0 helper 的历史单次验收
 
 操作与证据入口见 [安装后验收](windows-installed-skill-acceptance.md)。`tests/windows_installed_smoke.py` 只负责 prepare、独立 OS 采样、无害单次计算与原聊天的只读观察，不发送 queue。正式派发必须由实际安装路径的 `bgjob.py launch --transport windows-app-queue` 完成一次。观察器核对 prepare 的配置基线、完整 180 秒隐藏采样、唯一精确 queue turn、turn 内回执及 ack，最终 completed 必须在该 turn 结束后独立观察。
 
