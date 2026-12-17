@@ -1,5 +1,7 @@
 # Windows 后台续接的窗口与权限问题
 
+**当前行为**见 [v2.4.1 版本说明](releases/v2.4.1.md)。分支默认延迟卸载 24 小时，已知时长可再加 24 小时。新 Windows 作业默认对持续积压的精确消息尝试一次官方深链接，可用 `--no-deep-link` 关闭。下文保留早期实验的 4 小时参数和权限研究。
+
 2026-12-17，同目录分支在 [3.5 小时实测](windows-idle-continuation.md#同目录分支三个半小时验收)中保持加载并自动续接。2.4.0 默认在受信任项目临时延长卸载等待时间，加载新分支后还原项目配置，作业结束时发一次普通 queue。已卸载的聊天仍可能积压。操作与恢复见 [Windows 分支说明](../background-job-continuation/references/windows-app-queue.md)。
 
 ## 让会话保持加载

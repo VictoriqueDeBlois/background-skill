@@ -22,6 +22,10 @@ Windows queue 组使用临时本地证据和模拟进程/queue 边界，检查�
 
 隔离测试不证明实际 App 后台调度、托盘 UI 或进程长期存活。另行授权的 [3.5 小时分支实验](windows-idle-continuation.md#同目录分支三个半小时验收)覆盖原 App 和仓库 worker。历史隐藏窗口观察与严格失败报告分开记录，不修改旧阈值或报告。
 
+### Windows v2.4.1 长任务与积压保护
+
+`test_windows_fork.py` 通过命令行解析验证默认 86,400 秒、预计时长加一天、显式覆盖和保留更大项目值。`test_windows_app_queue.py` 使用临时 SQLite、模拟单调时钟及替代系统打开动作的测试对象，核对消息正文与编号、连续积压、采样中断、派发前后的轮次变化、超时、取消、恢复、打开失败和落盘时消息被消费的竞态。测试不会向真实会话派发，也不会操作窗口。
+
 ## 已安装 Windows 2.3.0 helper 的历史单次验收
 
 操作与证据入口见 [安装后验收](windows-installed-skill-acceptance.md)。`tests/windows_installed_smoke.py` 只负责 prepare、独立 OS 采样、无害单次计算与原聊天的只读观察，不发送 queue。正式派发必须由实际安装路径的 `bgjob.py launch --transport windows-app-queue` 完成一次。观察器核对 prepare 的配置基线、完整 180 秒隐藏采样、唯一精确 queue turn、turn 内回执及 ack，最终 completed 必须在该 turn 结束后独立观察。

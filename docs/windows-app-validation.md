@@ -2,6 +2,12 @@
 
 本页按时间区分历史基线、仓库实验和产品封装。[旧版安装后验收](windows-installed-skill-acceptance.md)单独记录。
 
+## 2.4.1 驻留与深链接兜底
+
+新 Windows 分支默认请求 24 小时卸载延迟，可在预计时长上再加一天。新 Windows 作业默认开启 [深链接兜底](../background-job-continuation/references/windows-app-queue.md#deep-link-fallback)。只读核对 [官方 CLI 回执](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/tui/src/session_queue_commands.rs)、[队列序列化](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/ext/queue/src/service.rs)和 [消息格式](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/protocol/src/turn_input.rs)。无法确认本次消息时不打开。
+
+本版的 [隔离测试](testing.md) 覆盖计时和触发保护。旧版实验曾在手动请求打开后 1.542 秒启动原排队消息，但恢复后权限快照发生变化。下方的 3.5 小时成功样本无需打开链接。两次样本均不能证明新版自动兜底的实机效果或 24 小时稳定性。
+
 ## 2026-12-17 同目录分支验收与 2.4.0
 
 **真实 Windows App 长时间验证通过。** App 26.1212.5555.0 和同包 CLI 0.178.0-alpha.5 上，临时将受信任项目的卸载延迟设为 14,400 秒，创建同目录分支，恢复项目后启动任务。App 三小时后取消订阅。三个半小时后分支仍为 `idle`，普通 queue 一次提交，9.672 秒后唯一匹配的模型轮开始。完整设置从分支启动到续接保持一致，正确答案、回执、ack 和同轮完成均已确认。未打开深链接。父子推理档位、可视化输出目录差异及证据见 [实测时间线](windows-idle-continuation.md#同目录分支三个半小时验收)。

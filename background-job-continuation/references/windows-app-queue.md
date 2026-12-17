@@ -1,6 +1,8 @@
 # Windows Codex App fork and official queue
 
-Use the native Windows App and its original running server. By default a new background job runs and continues in **one new same-directory App fork** with the source history. The original chat stays available. The two chats share files, so avoid competing edits. A detached same-user worker sends the result once with the App package's official queue. Never use private IPC, a second server, a deep link, or a separate `exec resume` session to take over a chat.
+Use the native Windows App and its original running server. By default a new background job runs and continues in **one new same-directory App fork** with the source history. The original chat stays available. The two chats share files, so avoid competing edits. A detached same-user worker sends the result once with the App package's official queue. Never use private IPC, a second server or a separate `exec resume` session to take over a chat.
+
+**New Windows jobs can open the target chat once by default.** Explain the [deep link fallback](#deep-link-fallback) before launch. It may switch the selected chat or bring the App to the foreground. For a no-navigation request pass `--no-deep-link` to `bgjob.py launch` before the command separator, including in the launch instructions sent to a fork.
 
 The original App and its original server must stay running. Closing the main window to the tray can leave them running; quitting the App is different. Do not automatically close the user's window as part of normal use. Windows CLI chats and WSL-to-native-App continuation are unsupported. A queued prompt may remain pending if the frontend no longer schedules the chat; never promise it will wake an unloaded or long-idle chat.
 
@@ -8,13 +10,13 @@ The original App and its original server must stay running. Closing the main win
 
 Run in the trusted project root with an absolute native Python 3.11+ executable, the same Codex home and the bundled scripts. Check that the user requested this fork workflow including one launch message to the fork. The App messaging tool requires explicit user authorization. If missing, resolve it before changing the project. A task arriving with a ticket is already inside this workflow. Continue at step 4. Never create a second fork for that job.
 
-1. Prepare the job command, new job directory, authorized next-task file and artifact paths first. Check the App offers `fork_thread` and `send_message_to_thread`. Pick an unload delay covering the estimated task duration plus margin. The default 14,400 seconds gives a 3.5 hour job half an hour of margin. Count from the last retaining subscription and idle transition, not from a presumed three-hour desktop threshold. Longer delays retain memory and MCP connections. In the parent run the following commands from the project root.
+1. Prepare the job command, new job directory, authorized next-task file and artifact paths first. Check the App offers `fork_thread` and `send_message_to_thread`. In the parent run the following commands from the project root. If the duration is unknown, omit `--estimated-secs` for a 24-hour delay. Otherwise pass the estimated seconds and the helper adds 86,400 seconds. The example requests 27.5 hours for a 3.5-hour job. Use `--delay-secs N` alone for an explicit delay. The timer depends on both idle state and loss of the last retaining subscription. It does not limit computation or renew automatically. Longer delays retain memory and MCP connections.
 
 ```powershell
 $py = 'C:\absolute\python.exe'
 $helper = 'C:\absolute\background-job-continuation\scripts\bgjob.py'
 $fork = Join-Path (Split-Path -Parent $helper) 'windows_fork.py'
-$prep = & $py -B $fork prepare --delay-secs 14400 | ConvertFrom-Json
+$prep = & $py -B $fork prepare --estimated-secs 12600 | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or $prep.phase -ne 'prepared') { throw 'Preparation failed' }
 ```
 
@@ -79,6 +81,14 @@ The next-task file must contain only an already authorized next step and a durab
 The worker requests hidden detached, same-user execution outside the launcher's Windows job. Launch waits for the child's scope/worker-lock acknowledgement and, after releasing it, its final readiness acknowledgement, each with a 15-second parent wait. A successful `Popen` alone is insufficient. Failure to establish that launch is an error; do not silently fall back to a foreground or confined worker. Host reboot, forced termination and App/server lifetime are not controlled by this helper. Its local records and logs may contain sensitive task content; keep the job directory private.
 
 After launch confirms the worker is ready, report the job directory and log paths, then finish the launching App turn. A queued follow-up cannot begin while this turn keeps the chat busy; do not hold it open polling for that follow-up's start or completion. The detached monitor performs those checks independently. The user may leave the App running in the tray.
+
+## Deep link fallback
+
+For new Windows fork and direct queue jobs, the helper checks the CLI receipt for the exact thread and item IDs. It compares the queued text with the full original prompt and requires that this be the only pending item in that chat. After **120 seconds of continuous matching samples** with no active or newer recorded turn, it can ask Windows to open `codex://threads/<thread-id>` once. Missing or changed evidence, a gap over 30 seconds or a fresh monitor resets the interval. A short observation timeout may expire first. Unsupported receipts or queue schemas do not authorize opening.
+
+The monitor rechecks the original process identities, settings, history, queue and notification controls. It persists a one-shot record before navigation. Acknowledgement, cancellation or workflow replacement before the action prevents it. Never retry the link, even if opening failed, and never resubmit a stalled message. The App and user input cannot be locked by this helper. An open request can change focus and cold loading may change permissions. A settings mismatch still stops verification.
+
+`status` reports `deep_link_fallback` and the separate `deep_link` record. A null record means no attempt was recorded. `open_requested` means Windows accepted the request, `open_failed` means the shell raised an error, `suppressed` means the last check prevented navigation and `outcome_unknown` preserves an unresolved attempt. None proves the model started. Keep `deep-link.json` with the job. Older manifests without the option remain disabled, including during `recover`.
 
 ## Results, delivery and controls
 

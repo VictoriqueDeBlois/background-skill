@@ -1,6 +1,6 @@
 # background-job-continuation
 
-保存后台任务结果后，自动调用模型处理结果并继续工作。**Windows Codex App 默认在同目录分支中续接，Linux 和 macOS 通过 tmux 续接原聊天。** [下载 v2.4.0](https://github.com/VictoriqueDeBlois/background-skill/releases/tag/v2.4.0) · [版本说明](docs/releases/v2.4.0.md) · [MIT 许可证](LICENSE)
+保存后台任务结果后，自动调用模型处理结果并继续工作。**Windows Codex App 默认在同目录分支中续接，Linux 和 macOS 通过 tmux 续接原聊天。** [下载 v2.4.1](https://github.com/VictoriqueDeBlois/background-skill/releases/tag/v2.4.1) · [版本说明](docs/releases/v2.4.1.md) · [MIT 许可证](LICENSE)
 
 Windows 分支继承原聊天的历史，与原聊天共用文件。可继续使用原聊天，请避免两边同时改同一文件。Linux 和 macOS 的监控器与任务一起留在主机上，保持原 app-server 的订阅。两条路线都先保存退出码和日志，再向启动作业的聊天发送已授权的后续任务。
 
@@ -9,8 +9,9 @@ Windows 分支继承原聊天的历史，与原聊天共用文件。可继续使
 ### Windows Codex App
 
 - 原生 Windows、Python 3.11+、已受信任的项目根目录、提供分支与发送消息工具且支持官方 `queue` 的 Codex App。保持电脑清醒、原 App 和原 server 运行。
-- 获授权后，技能在父聊天临时设置项目的 `thread_unload_delay_secs`，通过 App 创建同目录分支。第一条启动消息显式指定父聊天的模型和推理档位。分支核对两项设置、归属、权限和一次性凭据，恢复项目原配置后才启动后台任务。计算结束时通过普通 `queue` 在分支内续接，无需深链接或定时调用模型。
-- 默认 14,400 秒适合约 3.5 小时的任务。按预计时长加余量调整。计时取决于服务端空闲和订阅状态，延长驻留会占用内存和 MCP 连接。临时设置也可能影响准备期间新加载的其他聊天。启动失败时检查恢复状态，超时清理进程会在十分钟后尝试恢复。
+- 获授权后，技能临时设置项目的 `thread_unload_delay_secs`，通过 App 创建同目录分支。第一条启动消息显式指定父聊天的模型和推理档位。分支核对设置、归属、权限和一次性凭据，恢复项目原配置后才启动后台任务。计算结束后只提交一次普通 `queue`，等待期间无需定时调用模型。
+- **分支默认延迟卸载 24 小时。** 已知时长时传入 `prepare --estimated-secs N`，在预计时长上增加 24 小时。也可单独用 `--delay-secs N` 明确指定。已有更长的项目设置会保留。计时取决于服务端空闲和订阅状态，不限制后台计算时长。延长驻留会占用内存和 MCP 连接，准备期间加载的其他聊天也可能受影响。启动失败时核对配置，清理进程会在十分钟后尝试恢复。
+- **新 Windows 作业默认开启深链接兜底。** 确认本次消息独自积压至少 120 秒且未开始处理时，尝试打开目标聊天一次。可能切换聊天或使窗口置前。要求全程不切换窗口时，在 `launch` 的 `--` 前加 `--no-deep-link`。旧作业不会因升级启用。详见 [触发条件及状态](background-job-continuation/references/windows-app-queue.md#deep-link-fallback)。
 - 当前只接受已知的 `managed` 权限配置及 `restricted` 文件系统结构；未知或不完整配置拒绝派发。
 - 明确要求留在原聊天时可用直接 queue（Python 3.10+），不延长驻留。已卸载的聊天可能一直排队。两种方式均不保证重启后恢复，不支持 Windows CLI 或 WSL 到原生 App。
 - 真实 App [三个半小时分支实验](docs/windows-idle-continuation.md#同目录分支三个半小时验收)通过，派发意图到模型启动 9.672 秒。实验采用仓库 worker 和专用编排脚本。2.4.0 将这套流程封装进技能，封装另做隔离验证。[旧安装验收](docs/windows-installed-skill-acceptance.md)另列。
@@ -27,7 +28,7 @@ Linux 历史实测环境为 Codex CLI / app-server 0.159.3、tmux 3.4、Python 3
 
 ## 安装 skill
 
-下载 Release 中的 `background-job-continuation-2.4.0.zip`，对照 `SHA256SUMS` 核验后，将解压出的 `background-job-continuation` 目录放到 `$CODEX_HOME/skills`（默认 `~/.codex/skills`）。升级前备份已有同名目录。也可从源码安装，在仓库根目录执行以下命令。
+下载 Release 中的 `background-job-continuation-2.4.1.zip`，对照 `SHA256SUMS` 核验后，将解压出的 `background-job-continuation` 目录放到 `$CODEX_HOME/skills`（默认 `~/.codex/skills`）。升级前备份已有同名目录。也可从源码安装，在仓库根目录执行以下命令。
 
 ```bash
 skill_root="${CODEX_HOME:-$HOME/.codex}/skills"
@@ -136,7 +137,7 @@ python3 -m unittest discover -s tests -v
 python3 scripts/package_skill.py
 ```
 
-打包输出为 `dist/background-job-continuation-2.4.0.zip`，包含三平台所需的脚本、操作文档和 MIT 许可证。ZIP 不提交到源码仓库。
+打包输出为 `dist/background-job-continuation-2.4.1.zip`，包含三平台所需的脚本、操作文档和 MIT 许可证。ZIP 不提交到源码仓库。
 
 2.1.0 的 19 项隔离测试、真实服务器的断开与卸载测试、物理 SSH 断线测试均已通过。物理测试中，任务和续接均在用户报告的断线区间内完成。2.1.1 的 22 项隔离测试通过；已安装 helper 的真实前端断开与线程卸载测试也确认续接完成后 tmux 会话自行退出。测试覆盖默认关闭 tmux、调试保留窗口、续接与审批期间保持监控、超时后的恢复，以及不影响其他会话。公开摘要见 [test-report.json](test-report.json)，其中 `tmux_cleanup_validation` 记录本次修复的验证；原始日志、会话标识和本机安装记录仅保留在本地。
 
