@@ -298,6 +298,8 @@ class ProjectFork(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows detached cleanup")
     def test_detached_expiration_process_restores_temporary_project(self):
+        from windows_breakaway import breakaway_denied
+        denied = breakaway_denied()
         self.scope.stop()
         self.watch.stop()
         self.cfg.parent.mkdir()
@@ -307,6 +309,14 @@ class ProjectFork(unittest.TestCase):
         start = fork.start_guardian
         with patch.object(fork, "TTL", 1), patch.object(
                 fork, "start_guardian", side_effect=lambda *args: processes.append(start(*args))):
+            if denied:
+                with self.assertRaises(PermissionError) as error:
+                    self.prepare()
+                self.assertEqual(error.exception.winerror, 5)
+                self.assertEqual(processes, [])
+                self.assertEqual(bg.read_json(self.path)["phase"], "cancelled")
+                self.assertEqual(self.cfg.read_bytes(), original)
+                self.skipTest("Host denies CREATE_BREAKAWAY_FROM_JOB. Original config verified, detached expiry unavailable.")
             self.prepare()
         self.assertEqual(len(processes), 1)
         self.assertEqual(processes[0].wait(timeout=15), 0)

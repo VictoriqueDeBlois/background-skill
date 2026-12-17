@@ -332,9 +332,13 @@ class Jobs(unittest.TestCase):
         self.assertEqual(result['notification']['state'], 'acknowledged')
         self.assertEqual(result['notification']['delivery'], 'not_attempted')
         self.gone(info['session'])
-        self.assertEqual(bg.read_json(jobdir / 'continuation.json'), before)
+        # An in-flight idle poll can refresh the timestamp while the ack CLI
+        # starts. All state and dispatch evidence must remain identical.
+        stopped = bg.read_json(jobdir / 'continuation.json')
+        self.assertEqual(stopped, {**before, 'updated_at': stopped['updated_at']})
         self.edit(active=False)
         self.assertNotIn('session', self.cli('recover', '--job-dir', jobdir))
+        self.assertEqual(bg.read_json(jobdir / 'continuation.json'), stopped)
         self.assertEqual(self.count(), 0)
         self.assertFalse(self.cli('status', '--job-dir', jobdir)['worker_running'])
         self.assertEqual((self.root / 'job.count').read_text(), '1')

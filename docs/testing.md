@@ -4,6 +4,8 @@
 
 Windows 使用原生 Python 3.11+ 运行相同的 discovery 命令。使用普通同用户权限，受限沙箱可能不允许创建硬链接或脱离进程。`test_bgjob.py` 的 tmux/fake-RPC 集成组在 Windows 跳过。GitHub Actions 配置了 Linux、macOS 和 Windows 作业，均不调用真实模型。配置了 CI 不代表已在目标平台运行通过。
 
+Windows 测试会分别用普通进程和仅加 `CREATE_BREAKAWAY_FROM_JOB` 的进程运行同一个空程序。若后者被系统拒绝（WinError 5），还必须验证真实启动路径安全取消、没有计算和派发、项目文件保持原样，随后把两项无法验证的独立进程存活测试标为跳过。普通同用户环境仍验证启动器退出后的计算和实际超时恢复。生产代码始终要求成功脱离。
+
 Linux 和 macOS 上安装 Python 3.10+ 和 tmux。完整的分支配置解析测试需要 Python 3.11+。从仓库根目录运行：
 
 ```bash

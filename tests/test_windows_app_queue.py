@@ -541,6 +541,8 @@ class NativeWindows(unittest.TestCase):
             self.assertEqual(subprocess.run([sys.executable, "-c", code, str(SCRIPTS), str(lock_path)], capture_output=True).returncode, 0)
 
     def test_detached_worker_computes_after_launcher_exit_without_queue(self):
+        from windows_breakaway import breakaway_denied
+        denied = breakaway_denied()
         with tempfile.TemporaryDirectory(prefix="windows-detached-isolated-") as directory:
             root = Path(directory)
             home = root / "home"
@@ -564,8 +566,21 @@ class NativeWindows(unittest.TestCase):
             bg.atomic(jobdir / "notification.json", {"job_id": job["job_id"], "state": "cancelled"})
             # The worker runs computation, then sees durable cancellation BEFORE any
             # identity/history/queue operation. There is no Codex executable in this job.
-            code = "import sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); import bgjob; w=bgjob.windows(); j=Path(sys.argv[2]); w.start_worker(j,bgjob.read_json(j/'job.json'))"
+            code = ("import sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); "
+                    "import bgjob; w=bgjob.windows(); j=Path(sys.argv[2])\n"
+                    "try: w.start_worker(j,bgjob.read_json(j/'job.json'))\n"
+                    "except PermissionError as exc:\n"
+                    " if exc.winerror == 5: sys.exit(25)\n"
+                    " raise\n")
             launcher = subprocess.run([sys.executable, "-c", code, str(SCRIPTS), str(jobdir)], capture_output=True)
+            if denied:
+                self.assertEqual(launcher.returncode, 25, launcher.stderr.decode("utf-8", "replace"))
+                self.assertTrue(win.setup_cancelled(jobdir))
+                self.assertEqual(bg.read_json(jobdir / "continuation.json")["state"], "setup_cancelled")
+                for name in ("detached.json", "execution.json", "completion.json", "queue-claim.json"):
+                    self.assertFalse((jobdir / name).exists())
+                self.assertFalse(result.exists())
+                self.skipTest("Host denies CREATE_BREAKAWAY_FROM_JOB. Safe cancellation verified, worker lifetime unavailable.")
             self.assertEqual(launcher.returncode, 0, launcher.stderr.decode("utf-8", "replace"))
             # The worker releases its lock before Python flushes stdout and closes
             # the redirected logs. Wait for the exact process before temp cleanup.
