@@ -91,7 +91,8 @@ class ProjectFork(unittest.TestCase):
         return fork.prepare(self.project, self.identity, delay)["ticket"]
 
     def test_prepare_cli_default_estimate_and_legacy_override(self):
-        for flags, expected in (([], 86400), (["--estimated-secs", "12600"], 99000),
+        for flags, expected in (([], 86400), (["--estimated-secs", "0"], 86400),
+                                (["--estimated-secs", "12600"], 99000),
                                 (["--estimated-secs", "259200"], 345600), (["--delay-secs", "14400"], 14400)):
             with self.subTest(flags=flags), patch.object(sys, "argv", ["helper", "prepare", *flags]), \
                     patch.object(win, "require_windows"), patch.object(win, "binding", return_value=self.identity), \
@@ -101,7 +102,8 @@ class ProjectFork(unittest.TestCase):
 
     def test_invalid_or_conflicting_delay_rejected_before_preflight(self):
         for flags in (["--estimated-secs", "-1"], ["--estimated-secs", str(2**63-1)],
-                      ["--delay-secs", "0"], ["--estimated-secs", "0", "--delay-secs", "10"]):
+                      ["--delay-secs", "0"], ["--estimated-secs", "0", "--delay-secs", "10"],
+                      ["--delay-secs", "10", "--estimated-secs", "0"]):
             with self.subTest(flags=flags), patch.object(sys, "argv", ["helper", "prepare", *flags]), \
                     patch.object(sys, "stderr", io.StringIO()), patch.object(win, "require_windows"), \
                     patch.object(win, "binding") as binding:
