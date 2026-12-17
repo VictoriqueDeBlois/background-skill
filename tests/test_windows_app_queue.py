@@ -65,7 +65,7 @@ class QueuePolicy(unittest.TestCase):
             db.execute("INSERT INTO threads VALUES (?,?,?,?,?,?,?,?,?)", (self.thread, str(self.rollout), str(self.root),
                        "test-model", "test-provider", "on-request", json.dumps(self.context["permission_profile"]), 0, "vscode"))
         with database(self.home / "queue_1.sqlite") as db:
-            db.execute("CREATE TABLE queued_items (id TEXT,created_at_ms INTEGER,updated_at_ms INTEGER,thread_id TEXT,queue_order INTEGER)")
+            db.execute("CREATE TABLE queued_items (id TEXT,created_at_ms INTEGER,updated_at_ms INTEGER,thread_id TEXT,queue_order INTEGER,payload_json TEXT)")
         (self.home / "config.toml").write_text('model="test-model"\n', encoding="utf-8")
         self.state, _, _ = win.read_state(self.home, self.thread, self.root)
         self.jobdir = self.root / "job"
@@ -282,11 +282,190 @@ class QueuePolicy(unittest.TestCase):
 
     def test_other_queued_item_blocks_new_send(self):
         with database(self.home / "queue_1.sqlite") as db:
-            db.execute("INSERT INTO queued_items VALUES ('other',1,1,?,1)", (self.thread,))
+            db.execute("INSERT INTO queued_items VALUES ('other',1,1,?,1,NULL)", (self.thread,))
         with patch.object(win.subprocess, "run") as send:
             result = win.monitor(self.jobdir, self.job)
         send.assert_not_called()
         self.assertEqual(result["state"], "waiting_queue")
+
+    def backlog(self, intervening=False):
+        self.job.update(deep_link_fallback=True, observe_timeout=145, poll_interval=5)
+        bg.atomic(self.jobdir / "job.json", self.job)
+        self.item = str(uuid.uuid4())
+        self.receipt = f"Queued message {self.item} for thread {self.thread}.\r\n".encode()
+        self.raw = self.base + encoded([record("event_msg", {"type": "task_complete", "turn_id": "original-turn"}, 3)])
+        if intervening:
+            self.raw += encoded(self.tail({}, prompt="prior interaction", turn_id="prior"))
+        self.rollout.write_bytes(self.raw)
+        self.current = win.validate(self.job)[0]
+        with patch.object(win.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, self.receipt, b"")) as cli:
+            self.sent = win.send_once(self.jobdir, self.job, self.current, self.raw)
+            cli.assert_called_once()
+        self.assertEqual(self.sent["queue_item_id"], self.item)
+        self.payload = json.dumps({"UserInput": {"content": [{"type": "text", "text": self.sent["prompt"],
+                                                              "text_elements": []}], "client_id": "test"}})
+        self.queue_sql("INSERT INTO queued_items VALUES (?,1,1,?,1,?)", self.item, self.thread, self.payload)
+        self.clock = Mock()
+        self.clock.monotonic.return_value = 0
+        self.clock.sleep.side_effect = self.tick
+        self.link = self.jobdir / "deep-link.json"
+
+    def queue_sql(self, sql, *params):
+        with database(self.home / "queue_1.sqlite") as db:
+            db.execute(sql, params)
+
+    def tick(self, seconds):
+        self.clock.monotonic.return_value += seconds
+
+    def poll(self, stamp, previous=None, **changes):
+        self.clock.monotonic.return_value = stamp
+        return win.check_backlog(self.jobdir, self.job, {**self.sent, **changes},
+                                 self.current, self.raw, previous, 145)
+
+    def test_deep_link_after_120s_once_then_only_exact_queue_turn_proves_success(self):
+        self.backlog(intervening=True)
+        def launch(thread):
+            self.assertEqual(thread, self.thread)
+            self.assertEqual(self.clock.monotonic(), 120)
+            self.assertEqual(bg.read_json(self.link)["state"], "outcome_unknown")
+            self.assertEqual(bg.read_json(self.jobdir / "continuation.json")["state"], "queued_unverified")
+            self.queue_sql("DELETE FROM queued_items")
+            self.rollout.write_bytes(self.raw + encoded(self.tail(self.sent)))
+        with patch.object(win, "time", self.clock), patch.object(win, "open_chat", side_effect=launch) as opened, \
+                patch.object(win.subprocess, "run") as send:
+            result = win.monitor(self.jobdir, self.job)
+            self.assertEqual(result["state"], "followup_completed")
+            self.assertTrue(result["prompt_verified"])
+            win.monitor(self.jobdir, self.job)
+            opened.assert_called_once_with(self.thread)
+            send.assert_not_called()
+        status = bg.status(argparse.Namespace(job_dir=str(self.jobdir)))
+        self.assertEqual(status["deep_link"]["state"], "open_requested")
+        self.assertTrue(status["deep_link_fallback"])
+
+    def test_deep_link_failure_or_crash_cannot_repeat_on_recovery(self):
+        self.backlog()
+        with patch.object(win, "time", self.clock), patch.object(win, "open_chat", side_effect=OSError("shell")) as opened, \
+                patch.object(win.subprocess, "run") as send:
+            result = win.monitor(self.jobdir, self.job)
+            self.assertTrue(result["wait_expired"])
+            self.assertEqual(result["state"], "queued_unverified")
+            self.assertEqual(bg.read_json(self.link)["state"], "open_failed")
+            win.monitor(self.jobdir, self.job)
+            bg.atomic(self.link, {"state": "outcome_unknown"})
+            win.monitor(self.jobdir, self.job)
+            opened.assert_called_once()
+            send.assert_not_called()
+
+    def test_deep_link_recovery_restarts_clock_and_short_observation_never_opens(self):
+        self.backlog()
+        self.job["observe_timeout"] = 95
+        with patch.object(win, "time", self.clock), patch.object(win, "open_chat") as opened:
+            for _ in range(2):
+                self.assertTrue(win.monitor(self.jobdir, self.job)["wait_expired"])
+            opened.assert_not_called()
+        self.assertFalse(self.link.exists())
+
+    def test_deep_link_invalid_payload_never_obscures_queue_receipt(self):
+        self.backlog()
+        self.queue_sql("UPDATE queued_items SET payload_json='invalid json'")
+        with patch.object(win, "time", self.clock), patch.object(win, "open_chat") as opened:
+            self.assertEqual(win.monitor(self.jobdir, self.job)["state"], "queued_unverified")
+            opened.assert_not_called()
+
+    def test_deep_link_final_check_respects_observation_deadline(self):
+        self.backlog()
+        write = bg.atomic
+        def slow_write(path, data):
+            write(path, data)
+            if path == self.link and data["state"] == "outcome_unknown":
+                self.tick(26)
+        with patch.object(win, "time", self.clock), patch.object(win, "open_chat") as opened, \
+                patch.object(bg, "atomic", side_effect=slow_write):
+            win.monitor(self.jobdir, self.job)
+            opened.assert_not_called()
+            self.assertEqual(bg.read_json(self.link)["state"], "suppressed")
+
+    def test_deep_link_requires_sole_exact_item_and_no_sampling_gap(self):
+        self.backlog()
+        with patch.object(win, "time", self.clock), patch.object(win, "open_chat") as opened:
+            sample = self.poll(0)
+            self.assertEqual(self.poll(119, sample)[1], 119)
+            self.queue_sql("UPDATE queued_items SET updated_at_ms=2")
+            self.assertEqual(self.poll(10, sample)[1], 10)
+            self.queue_sql("INSERT INTO queued_items VALUES ('other',1,1,?,2,NULL)", self.thread)
+            self.assertIsNone(self.poll(20, sample))
+            self.queue_sql("DELETE FROM queued_items WHERE id='other'")
+            self.queue_sql("UPDATE queued_items SET payload_json=?", self.payload.replace("Read results", "Edited"))
+            self.assertIsNone(self.poll(25, sample))
+            self.queue_sql("UPDATE queued_items SET payload_json=?,id='wrong'", self.payload)
+            self.assertIsNone(self.poll(26, sample))
+            self.queue_sql("DELETE FROM queued_items")
+            self.assertIsNone(self.poll(27, sample))
+            opened.assert_not_called()
+
+    def test_deep_link_never_for_legacy_disabled_active_or_ambiguous_cases(self):
+        self.backlog()
+        with patch.object(win, "time", self.clock), patch.object(win, "open_chat") as opened:
+            for flags in ({"queue_cli_exit_code": 1}, {"queue_item_id": None}, {"turn_id": "some-turn"},
+                          {"state": "completion_status_unverified"}, {"prompt_verified": True}):
+                self.assertIsNone(self.poll(0, **flags))
+            for changed in ({"active_recorded_turns": ["busy"]}, {"context_turn_id": "other"}):
+                with patch.dict(self.current, changed):
+                    self.assertIsNone(self.poll(0))
+            self.job["deep_link_fallback"] = False
+            self.assertIsNone(self.poll(0))
+            del self.job["deep_link_fallback"]
+            self.assertIsNone(self.poll(0))
+            opened.assert_not_called()
+
+    def test_deep_link_rechecks_retirement_ownership_and_receipt_at_threshold(self):
+        self.backlog()
+        with patch.object(win, "time", self.clock), patch.object(win, "open_chat") as opened:
+            sample = None
+            for stamp in range(0, 120, 20):
+                sample = self.poll(stamp, sample)
+            for state in ("cancelled", "acknowledged"):
+                bg.atomic(self.jobdir / "notification.json", {"job_id": self.job["job_id"], "state": state})
+                self.assertIsNone(self.poll(120, sample))
+            (self.jobdir / "notification.json").unlink()
+            with patch.dict(self.job, {"workflow": {"id": "fixture", "generation": 1}}):
+                bg.atomic(bg.workflow_path(self.job), {"job_id": "replacement", "generation": 2})
+                self.assertIsNone(self.poll(120, sample))
+            with patch.object(win, "setup_cancelled", return_value=True):
+                self.assertIsNone(self.poll(120, sample))
+            (self.jobdir / "queue.stdout.log").write_bytes(self.receipt * 2)
+            self.assertIsNone(self.poll(120, sample))
+            self.assertFalse(self.link.exists())
+            (self.jobdir / "queue.stdout.log").write_bytes(self.receipt)
+            with patch.object(win, "owner_unchanged", side_effect=bg.ConfigurationMismatch("new owner")):
+                with self.assertRaises(bg.ConfigurationMismatch):
+                    self.poll(120, sample)
+            opened.assert_not_called()
+
+    def test_deep_link_rechecks_after_durable_claim_before_open(self):
+        self.backlog()
+        write = bg.atomic
+        def consumed(path, data):
+            write(path, data)
+            if path == self.link and data["state"] == "outcome_unknown":
+                self.queue_sql("DELETE FROM queued_items")
+        with patch.object(win, "time", self.clock), patch.object(win, "open_chat") as opened, \
+                patch.object(bg, "atomic", side_effect=consumed):
+            win.monitor(self.jobdir, self.job)
+            opened.assert_not_called()
+            self.assertEqual(bg.read_json(self.link)["state"], "suppressed")
+
+    def test_deep_link_receipt_and_url_are_bound_to_canonical_target(self):
+        self.backlog()
+        for bad in (b"", self.receipt * 2, self.receipt.replace(self.thread.encode(), self.item.encode()),
+                    self.receipt.replace(self.item.encode(), b"-"*36)):
+            self.assertIsNone(win.receipt_id(bad, self.thread))
+        with patch.object(win, "require_windows"), patch.object(os, "startfile", create=True) as shell:
+            win.open_chat(self.thread)
+            with self.assertRaises(ValueError):
+                win.open_chat(self.thread + "?other")
+            shell.assert_called_once_with("codex://threads/" + self.thread)
 
     def test_recover_missing_completion_never_computes(self):
         (self.jobdir / "completion.json").unlink()

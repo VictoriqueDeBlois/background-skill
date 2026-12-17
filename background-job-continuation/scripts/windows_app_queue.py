@@ -1,7 +1,7 @@
 """Windows Codex App official queue transport (stdlib; no App RPC).
 
-The App must keep the target chat loaded. Persisted history can prove an exact
-queue-triggered turn; it cannot establish live loaded/idle state or repair it.
+Persisted history can prove an exact queue-triggered turn. A one-shot Windows
+deep link can request navigation but cannot prove live state or turn start.
 """
 import ctypes
 import contextlib
@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
@@ -21,6 +22,8 @@ from windows_process import (NativeProcessInspector, ProcessBoundary,
                              app_server_identity, canonical_path, token_sid)
 
 TRANSPORT = "windows-app-queue"
+DEEP_LINK_AFTER_SECS = 120
+MAX_SAMPLE_GAP_SECS = 30
 CONTEXT_KEYS = ("cwd", "model", "approval_policy", "approvals_reviewer",
                 "permission_profile", "effort", "summary", "sandbox_policy",
                 "file_system_sandbox_policy", "disabled_plugin_ids")
@@ -231,7 +234,7 @@ def binding(args):
     return {"thread_id": thread_id, "cwd": cwd, "transport": TRANSPORT, "owner": identity,
             "settings": state, "queue_pending": len(queued(bg.home(), thread_id)),
             "loaded_runtime_verified": False, "ownership_source": "trusted-current-thread-and-App-server-tool-ancestry",
-            "limits": "Read-only persisted settings; App must keep this chat loaded. No live loaded/idle query or automatic loading."}
+            "limits": "Read-only persisted settings. No live idle query. New jobs can request navigation once for a verified backlog."}
 
 
 def validate(job):
@@ -273,6 +276,7 @@ def launch(args):
     jobdir = Path(args.job_dir).resolve()
     jobdir.mkdir(parents=True, exist_ok=False)
     job = {"version": bg.VERSION, "transport": TRANSPORT, "job_id": uuid.uuid4().hex,
+           "deep_link_fallback": not args.no_deep_link,
            "created_at": bg.now(), "scope": bg.scope(bg.home()), "codex_home": bg.home(),
            "codex": identity["owner"]["server"]["executable"], "thread_id": identity["thread_id"],
            "cwd": identity["cwd"], "identity": identity, "settings": identity["settings"],
@@ -295,6 +299,7 @@ def launch(args):
         bg.atomic(jobdir / "job.json", job)
     bg.put_state(jobdir, "pending")
     result = start_worker(jobdir, job)
+    result["deep_link_fallback"] = job["deep_link_fallback"]
     if fork is not None:
         result["fork"] = fork
     return result
@@ -466,6 +471,104 @@ def observe(jobdir, job, record, raw):
     return bg.put_state(jobdir, "followup_started", turn_status="inProgress", **fields)
 
 
+def receipt_id(stdout, thread_id):
+    """Accept only the exact official CLI receipt for this canonical chat."""
+    match = re.fullmatch(rb"Queued message ([a-f0-9-]{36}) for thread ([a-f0-9-]{36})\.(?:\r?\n)?", stdout)
+    if match:
+        item, target = (value.decode("ascii") for value in match.groups())
+        try:
+            if str(uuid.UUID(target)) == target == thread_id and str(uuid.UUID(item)) == item:
+                return item
+        except ValueError:
+            pass
+    return None
+
+
+def exact_pending(job, record):
+    """Compare only our receipted item. Never retrieve any queued text."""
+    with readonly_db(Path(job["codex_home"]) / "queue_1.sqlite") as db:
+        row = db.execute("""
+            SELECT created_at_ms, updated_at_ms FROM queued_items
+            WHERE thread_id=?1 AND id=?2
+              AND (SELECT count(*) FROM queued_items WHERE thread_id=?1)=1
+              AND json_array_length(payload_json, '$.UserInput.content')=1
+              AND json_extract(payload_json, '$.UserInput.content[0].type')='text'
+              AND json_extract(payload_json, '$.UserInput.content[0].text')=?3
+            """, (job["thread_id"], record["queue_item_id"], record["prompt"])).fetchone()
+    return tuple(row) if row else None
+
+
+def open_chat(thread_id):
+    require_windows()
+    if str(uuid.UUID(thread_id)) != thread_id:
+        raise bg.Boundary("Invalid deep link target")
+    os.startfile("codex://threads/" + thread_id)
+
+
+def check_backlog(jobdir, job, record, current, raw, sample, deadline):
+    """A new monitor must observe its own uninterrupted 120-second interval."""
+    path = jobdir / "deep-link.json"
+    if (job.get("deep_link_fallback") is not True or path.exists()
+            or record.get("state") != "queued_unverified" or record.get("queue_cli_exit_code") != 0
+            or not record.get("queue_item_id") or record.get("turn_id") or record.get("prompt_verified")
+            or current["active_recorded_turns"]
+            or not record.get("dispatch_context_turn_id")
+            or current["context_turn_id"] != record["dispatch_context_turn_id"]):
+        return None
+    try:
+        pending = exact_pending(job, record)
+    except sqlite3.Error:
+        # Queue schemas and SQLite JSON support vary. A failed navigation
+        # check must not invalidate an otherwise verified CLI receipt.
+        return None
+    if pending is None:
+        return None
+    now = time.monotonic()
+    key = (record["dispatch_id"], record["queue_item_id"], pending)
+    if sample is None or sample[0] != key or not 0 <= now - sample[2] <= MAX_SAMPLE_GAP_SECS:
+        return key, now, now
+    since = sample[1]
+    if now - since < DEEP_LINK_AFTER_SECS:
+        return key, since, now
+
+    # Use the same lock order as dispatch. No competing cancellation, workflow
+    # replacement or setup retirement can slip between the last check and open.
+    with bg.lock(Path(job["lock_root"]) / f"{job['thread_id']}.lock", blocking=False), \
+            bg.workflow_guard(job), bg.lock(jobdir / "notification.lock"), bg.lock(jobdir / "setup.lock"):
+        if path.exists() or setup_cancelled(jobdir) or bg.retired(jobdir, job):
+            return None
+        claim = bg.read_json(jobdir / "queue-claim.json", {})
+        marker = f"[background-job-continuation job={job['job_id']} dispatch={record['dispatch_id']}]"
+        if (claim.get("dispatch_id") != record["dispatch_id"] or claim.get("marker") != marker
+                or claim.get("dispatch_context_turn_id") != record["dispatch_context_turn_id"]
+                or claim.get("prompt") != record["prompt"] or record["prompt"] != bg.prompt_for(job, jobdir, marker)
+                or receipt_id((jobdir / "queue.stdout.log").read_bytes(), job["thread_id"]) != record["queue_item_id"]
+                or bg.read_json(jobdir / "completion.json", {}).get("job_id") != job["job_id"]):
+            return None
+        if time.monotonic() >= deadline or time.monotonic() - now > MAX_SAMPLE_GAP_SECS:
+            return None
+        # dispatch.lock serializes monitors. Persist the one-shot claim first.
+        # Even a crash or a shell error must never invite a second open.
+        action = {"state": "outcome_unknown", "attempted_at": bg.now(), "dispatch_id": record["dispatch_id"],
+                  "queue_item_id": record["queue_item_id"], "observed_seconds": round(now - since, 3)}
+        bg.atomic(path, action)
+        # Persistence may stall. Recheck immediately before asking Windows to
+        # navigate. The original App and external queue cannot share our locks.
+        fresh, latest, _ = validate(job)
+        if (latest != raw or fresh["active_recorded_turns"] or exact_pending(job, record) != pending
+                or time.monotonic() >= deadline or time.monotonic() - now > MAX_SAMPLE_GAP_SECS):
+            bg.atomic(path, {**action, "state": "suppressed"})
+            return None
+        try:
+            open_chat(job["thread_id"])
+        except OSError as exc:
+            action.update(state="open_failed", error=str(exc))
+        else:
+            action.update(state="open_requested")
+        bg.atomic(path, action)
+    return None
+
+
 def send_once(jobdir, job, current, raw):
     """Caller holds workflow, job-control and per-thread dispatch locks."""
     with bg.lock(jobdir / "setup.lock"):
@@ -489,6 +592,7 @@ def send_under_setup_guard(jobdir, job, current, raw):
     _, previous = history(raw)
     previous_ids = sorted({value["payload"]["turn_id"] for value in previous if value["payload"].get("turn_id")})
     claim = {"dispatch_id": dispatch_id, "marker": marker, "prompt": prompt, "attempted_at": bg.now(),
+             "dispatch_context_turn_id": current["context_turn_id"],
              "history_size_before_dispatch": len(raw), "history_sha256_before_dispatch": hashlib.sha256(raw).hexdigest(),
              "previous_turn_ids": previous_ids}
     # Durable exclusive claim is the point of no automatic retry, including local failures.
@@ -509,7 +613,8 @@ def send_under_setup_guard(jobdir, job, current, raw):
         (jobdir / "queue.stderr.log").write_bytes(result.stderr)
         # Nonzero exit can still follow a committed queue write. It is not a safe retry.
         return bg.put_state(jobdir, "queued_unverified" if result.returncode == 0 else "dispatch_outcome_unknown",
-                            queue_cli_exit_code=result.returncode)
+                            queue_cli_exit_code=result.returncode,
+                            queue_item_id=receipt_id(result.stdout, job["thread_id"]) if result.returncode == 0 else None)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return bg.put_state(jobdir, "dispatch_outcome_unknown", error=str(exc))
 
@@ -523,6 +628,7 @@ def monitor(jobdir, job):
             return bg.put_state(jobdir, "job_execution_unverified", error="No durable completion record; computation not rerun")
         deadline = time.monotonic() + job["wait_timeout"]
         observe_deadline = None
+        sample = None
         while True:
             if setup_cancelled(jobdir):
                 return bg.put_state(jobdir, "setup_cancelled")
@@ -543,6 +649,7 @@ def monitor(jobdir, job):
                     result = observe(jobdir, job, record, raw)
                     if result["state"] in bg.FINAL:
                         return result
+                    sample = check_backlog(jobdir, job, result, current, raw, sample, observe_deadline)
                 elif queued(job["codex_home"], job["thread_id"]):
                     bg.put_state(jobdir, "waiting_queue", error="Other queued items exist; no backlog added")
                 else:
@@ -556,9 +663,10 @@ def monitor(jobdir, job):
             except bg.ConfigurationMismatch as exc:
                 return bg.put_state(jobdir, "configuration_mismatch", error=str(exc))
             except (OSError, bg.Boundary, ValueError, KeyError, sqlite3.Error, ProcessBoundary) as exc:
+                sample = None
                 state = "dispatch_outcome_unknown" if (jobdir / "queue-claim.json").exists() else "waiting_endpoint"
                 bg.put_state(jobdir, state, error=str(exc))
-            time.sleep(job["poll_interval"])
+            time.sleep(min(job["poll_interval"], 10) if sample is not None else job["poll_interval"])
 
 
 def worker(args):

@@ -23,6 +23,7 @@ from windows_process import canonical_path
 
 bg = win.bg
 KEY = "thread_unload_delay_secs"
+DEFAULT_DELAY_SECS = 24 * 60 * 60
 TTL = 600
 ACTIVE = {"preparing", "prepared", "bound"}
 THINKING = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
@@ -354,7 +355,10 @@ def expire(root, ticket):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
-    actions.add_parser("prepare").add_argument("--delay-secs", type=int, default=14400)
+    delays = actions.add_parser("prepare").add_mutually_exclusive_group()
+    delays.add_argument("--delay-secs", type=int, help="Explicit project unload delay in seconds")
+    delays.add_argument("--estimated-secs", type=int, default=0,
+                        help="Expected job duration in seconds, plus a 24-hour margin (default: 24 hours total)")
     actions.add_parser("status")
     for name in ("bind", "restore", "_expire"):
         sub = actions.add_parser(name)
@@ -365,8 +369,12 @@ def main():
     win.require_windows()
     root = Path.cwd().resolve()
     if args.action == "prepare":
+        if args.estimated_secs < 0:
+            parser.error("--estimated-secs cannot be negative")
+        delay = args.delay_secs if args.delay_secs is not None else DEFAULT_DELAY_SECS + args.estimated_secs
+        require(0 < delay <= 2**63 - 1, "Invalid unload delay")
         params = bg.parser().parse_args(["doctor", "--transport", win.TRANSPORT, "--cwd", str(root)])
-        return prepare(root, win.binding(params), args.delay_secs)
+        return prepare(root, win.binding(params), delay)
     if args.action == "bind":
         return bind(root, args.ticket, args.fork_thread)
     if args.action == "_expire":

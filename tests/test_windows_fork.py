@@ -2,6 +2,7 @@
 import copy
 import datetime as dt
 import importlib
+import io
 import json
 import os
 from pathlib import Path
@@ -33,6 +34,11 @@ class UnixTransport(unittest.TestCase):
         args = bg.parser().parse_args(["launch", "--transport", "tmux", "--fork-ticket", "wrong",
                                        "--job-dir", "unused", "--next-file", "unused"])
         with self.assertRaises(bg.Boundary):
+            bg.binding(args)
+
+    def test_tmux_does_not_accept_windows_navigation_option(self):
+        args = bg.parser().parse_args(["launch", "--no-deep-link", "--job-dir", "unused", "--next-file", "unused"])
+        with self.assertRaisesRegex(bg.Boundary, "windows-app-queue"):
             bg.binding(args)
 
 
@@ -84,6 +90,33 @@ class ProjectFork(unittest.TestCase):
     def prepare(self, delay=14400):
         return fork.prepare(self.project, self.identity, delay)["ticket"]
 
+    def test_prepare_cli_default_estimate_and_legacy_override(self):
+        for flags, expected in (([], 86400), (["--estimated-secs", "12600"], 99000),
+                                (["--estimated-secs", "259200"], 345600), (["--delay-secs", "14400"], 14400)):
+            with self.subTest(flags=flags), patch.object(sys, "argv", ["helper", "prepare", *flags]), \
+                    patch.object(win, "require_windows"), patch.object(win, "binding", return_value=self.identity), \
+                    patch.object(fork, "prepare") as prepare:
+                fork.main()
+                prepare.assert_called_once_with(Path.cwd().resolve(), self.identity, expected)
+
+    def test_invalid_or_conflicting_delay_rejected_before_preflight(self):
+        for flags in (["--estimated-secs", "-1"], ["--estimated-secs", str(2**63-1)],
+                      ["--delay-secs", "0"], ["--estimated-secs", "0", "--delay-secs", "10"]):
+            with self.subTest(flags=flags), patch.object(sys, "argv", ["helper", "prepare", *flags]), \
+                    patch.object(sys, "stderr", io.StringIO()), patch.object(win, "require_windows"), \
+                    patch.object(win, "binding") as binding:
+                with self.assertRaises((SystemExit, bg.Boundary)):
+                    fork.main()
+                binding.assert_not_called()
+
+    def test_larger_existing_delay_survives_24_hour_default(self):
+        self.cfg.parent.mkdir()
+        original = b"thread_unload_delay_secs = 200000\r\n"
+        self.cfg.write_bytes(original)
+        result = fork.prepare(self.project, self.identity, fork.DEFAULT_DELAY_SECS)
+        self.assertEqual(result["delay"], 200000)
+        self.assertEqual(self.cfg.read_bytes(), original)
+
     def bind(self):
         ticket = self.prepare()
         self.meta(self.parent)
@@ -109,6 +142,7 @@ class ProjectFork(unittest.TestCase):
             self.assertEqual(job["thread_id"], self.child)
             self.assertTrue(job["fork"]["parent_verified"])
             self.assertTrue(job["fork"]["model_and_effort_verified"])
+            self.assertTrue(job["deep_link_fallback"])
             return {"worker_ready_verified": True}
         with patch.object(win, "binding", return_value=self.target), patch.object(win, "start_worker", side_effect=start) as worker:
             self.assertTrue(bg.launch(args)["worker_ready_verified"])
@@ -350,7 +384,7 @@ class ProjectFork(unittest.TestCase):
     def test_direct_queue_keeps_original_chat_without_project_edit(self):
         next_task = self.root / "next.txt"
         next_task.write_text("Read only", encoding="utf-8")
-        args = bg.parser().parse_args(["launch", "--transport", win.TRANSPORT, "--cwd", str(self.project),
+        args = bg.parser().parse_args(["launch", "--transport", win.TRANSPORT, "--cwd", str(self.project), "--no-deep-link",
             "--job-dir", str(self.root / "job"), "--next-file", str(next_task), "--", "never-run"])
         with patch.object(win, "binding", return_value=self.identity), \
                 patch.object(win, "start_worker", return_value={}) as worker:
@@ -358,5 +392,6 @@ class ProjectFork(unittest.TestCase):
             job = worker.call_args.args[1]
             self.assertEqual(job["thread_id"], self.parent)
             self.assertNotIn("fork", job)
+            self.assertFalse(job["deep_link_fallback"])
         self.assertFalse(self.path.exists())
         self.assertFalse(self.cfg.parent.exists())

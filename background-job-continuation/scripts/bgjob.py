@@ -25,7 +25,7 @@ import sys
 import time
 import uuid
 
-VERSION = "2.4.0"
+VERSION = "2.4.1"
 FINAL = {"followup_completed", "followup_finished_with_error", "dispatch_failed", "configuration_mismatch", "owner_conflict"}
 
 
@@ -791,6 +791,8 @@ def binding(args):
         return windows().binding(args)
     if getattr(args, "fork_ticket", None) is not None:
         raise Boundary("--fork-ticket requires --transport windows-app-queue")
+    if getattr(args, "no_deep_link", False):
+        raise Boundary("--no-deep-link requires --transport windows-app-queue")
     if os.name != "posix" or not (sys.platform.startswith("linux") or sys.platform == "darwin"):
         raise Boundary("tmux transport requires Linux or macOS; native Windows App requires --transport windows-app-queue")
     cwd = str(Path(args.cwd).resolve())
@@ -850,10 +852,14 @@ def status(args):
     job = read_json(jobdir / "job.json")
     if not job:
         raise Boundary("No job manifest")
-    return {"job_dir": str(jobdir), "thread_id": job["thread_id"], "cwd": job["cwd"],
+    result = {"job_dir": str(jobdir), "thread_id": job["thread_id"], "cwd": job["cwd"],
         "completion": read_json(jobdir / "completion.json"), "continuation": read_json(jobdir / "continuation.json"),
         "notification": {**notification(jobdir, job), "delivery": delivery_state(read_json(jobdir / "continuation.json", {}))},
         "workflow": job.get("workflow"), "worker_running": worker_running(jobdir), "tmux": read_json(jobdir / "tmux.json")}
+    if job.get("transport") == "windows-app-queue":
+        result["deep_link_fallback"] = job.get("deep_link_fallback") is True
+        result["deep_link"] = read_json(jobdir / "deep-link.json")
+    return result
 
 
 def recover(args):
@@ -895,6 +901,8 @@ def parser():
         cmd.add_argument("--app-pid", type=int, help="Require this original Windows Codex App PID")
         if name == "launch":
             cmd.add_argument("--fork-ticket", help="One-use ticket from windows_fork.py, consumed in the bound fork")
+            cmd.add_argument("--no-deep-link", action="store_true",
+                             help="Windows App only: never open the target chat if its queue stalls for 120 seconds")
             cmd.add_argument("--job-dir", required=True)
             cmd.add_argument("--next-file", required=True)
             cmd.add_argument("--artifact", action="append", default=[])
